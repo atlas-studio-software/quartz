@@ -193,6 +193,8 @@ const FAILS = [
     const ct = await waitTarget((x) => x.type === 'page' && /index\.html/.test(String(x.url)), 30000);
     chrome = await new Cdp(ct.webSocketDebuggerUrl).open();
     await chrome.waitFor('!!(window.Settings && typeof getActiveTab === "function" && typeof setThemeMode === "function")', 20000);
+    // The first tab comes after main's session read (app.js loadSession): wait for it, not just the globals.
+    await chrome.waitFor('!!getActiveTab()', 20000);
     await chrome.ev("Settings.set({ searchEngine: 'brave-api' }), 1");
     const SEARCH_RE = /\/search\.html\?/;
     const search = async (text) => {

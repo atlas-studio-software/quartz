@@ -12325,7 +12325,17 @@ function retryTab(tab) {
 
 function navigateActiveTab(input) {
   const tab = getActiveTab();
-  if (!tab) return;
+  if (!tab) {
+    // Typed before openStrip() has rebuilt the session: the strip waits on main's session read
+    // (loadSession, up to SESSION_READ_TIMEOUT), and until then there is no tab to navigate. The
+    // Enter used to be dropped without a word; now it waits with the links and close commands
+    // (stripWaiting) and goes to whichever tab is in front once the strip is up.
+    if (!stripReady) { stripWaiting.push(() => navigateActiveTab(input)); return; }
+    // The strip is up and somehow empty: the search still gets a tab of its own.
+    const lone = toNavigationUrl(input);
+    if (lone) createTab(lone);
+    return;
+  }
 
   const url = toNavigationUrl(input);
   if (!url) return;

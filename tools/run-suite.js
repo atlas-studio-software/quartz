@@ -67,6 +67,8 @@ const TESTS = [
   { name: 'autopause', file: 'autopause-harness.js' },
   { name: 'autopause-link', file: 'autopause-harness.js', args: ['--link'] },
   { name: 'bravesearch', file: 'bravesearch-harness.js' },
+  // An omnibox Enter before the tab strip exists waits for it (app.js navigateActiveTab; the bravesearch-e2e CI flake).
+  { name: 'omnibox-early', file: 'tests/omnibox-early-test.js' },
   { name: 'claudeanswer', file: 'claudeanswer-harness.js' },
   { name: 'secret-store', file: 'secret-store-harness.js' },
   // Claude "Skip permission prompts": off on a new profile, the one-time migration that keeps an older
