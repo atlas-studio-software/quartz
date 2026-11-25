@@ -67,6 +67,8 @@ const TESTS = [
   { name: 'autopause', file: 'autopause-harness.js' },
   { name: 'autopause-link', file: 'autopause-harness.js', args: ['--link'] },
   { name: 'bravesearch', file: 'bravesearch-harness.js' },
+  // The results page's pictures from Brave's image proxy skip the HTTP disk cache (imgcache.js, composed into main.js's one onBeforeSendHeaders).
+  { name: 'imgcache', file: 'imgcache-harness.js' },
   // An omnibox Enter before the tab strip exists waits for it (app.js navigateActiveTab; the bravesearch-e2e CI flake).
   { name: 'omnibox-early', file: 'tests/omnibox-early-test.js' },
   { name: 'claudeanswer', file: 'claudeanswer-harness.js' },
