@@ -47,7 +47,8 @@
 // there is 'strict' (the endpoint knows only strict and off; web search's fixed 'moderate' keeps
 // explicit pictures out, and strict is the image endpoint's way to do that). A thumbnail is used only
 // when it is Brave's own image proxy (IMAGE_PROXY_HOST): the page never loads a picture from the
-// site it came from, and an image whose thumbnail is anywhere else is dropped.
+// site it came from, and an image whose thumbnail is anywhere else is dropped. The same rule holds
+// for every picture on every tab (imageHref): favicons, news / video / infobox thumbnails.
 //
 // TESTS: create({ apiBase }) points it at a mock server. main.js passes QUARTZ_BRAVE_API only to
 // a --test-profile instance, so a live Quartz always talks to Brave itself.
@@ -134,11 +135,18 @@ function webHref(value) {
   } catch { return ''; }
 }
 
-/** Images (favicons, thumbnails) must be https. The page's CSP also allows file:, but only for
- *  its own Brave logo (assets/brave/); a result never gets a file: or any other image URL. */
+/** Every picture a result carries (favicons, thumbnails, on every tab) is Brave's own image
+ *  proxy over https, or ''. Any other host, http:, a port, credentials or a non-URL is dropped,
+ *  so the page never fetches a picture from the site a result is about. search.html's CSP
+ *  (img-src https://imgs.search.brave.com file:) says the same; its file: is only for the
+ *  page's own Brave logo (assets/brave/), and a result never gets a file: URL. */
 function imageHref(value) {
-  const href = webHref(value);
-  return href.indexOf('https:') === 0 ? href : '';
+  if (typeof value !== 'string' || !value) return '';
+  try {
+    const u = new URL(value);
+    if (u.protocol !== 'https:' || u.host !== IMAGE_PROXY_HOST || u.username || u.password) return '';
+    return u.href;
+  } catch { return ''; }
 }
 
 function str(value, max) {
@@ -151,10 +159,9 @@ function hostOf(href) {
   try { return new URL(href).hostname.replace(/^www\./, ''); } catch { return ''; }
 }
 
-/** A thumbnail from Brave's own image proxy, or ''. */
+/** A thumbnail from Brave's own image proxy, or '' (the same rule as imageHref). */
 function proxyThumb(value) {
-  const href = imageHref(value);
-  try { return href && new URL(href).hostname === IMAGE_PROXY_HOST ? href : ''; } catch { return ''; }
+  return imageHref(value);
 }
 
 function dim(n) {
@@ -321,7 +328,7 @@ function shapeInfobox(block) {
     category: str(ib.category, 120),
     description: str(ib.description, 600),
     longDesc: str(ib.long_desc, 2400),
-    thumb: imageHref(ib.thumbnail && (ib.thumbnail.src || ib.thumbnail.original)),
+    thumb: imageHref(ib.thumbnail && ib.thumbnail.src),   // thumbnail.src only: original is the site's own copy
     website: webHref(ib.website_url),
     attributes,
     profiles,

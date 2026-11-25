@@ -47,6 +47,19 @@ eq('images search url', B.webSearchUrl('a b', 'images'), 'https://search.brave.c
   const nosize = B.shapeImage({ url: 'https://a.example/', thumbnail: { src: 'https://imgs.search.brave.com/t.jpg', width: 0 } });
   eq('image: no usable size -> null width/height, title falls back to the host', [nosize.width, nosize.height, nosize.title, nosize.host], [null, null, 'a.example', 'a.example']);
   eq('images: no results array is not Brave\'s shape', B.shapeAnswer('images', { type: 'images' }), null);
+  // Only Brave's proxy: other hosts, http:, a port, credentials, properties.url and thumbnail.original are never used.
+  const one = (over) => B.shapeImage(Object.assign({ url: 'https://a.example/p' }, over));
+  eq('image: thumbnail.original is no fallback when src is missing', one({ thumbnail: { original: 'https://imgs.search.brave.com/o.jpg' } }), null);
+  eq('image: properties.url (the full picture) is never the thumb', one({ thumbnail: {}, properties: { url: 'https://imgs.search.brave.com/full.jpg' } }), null);
+  eq('image: a port on the proxy host is not the proxy', one({ thumbnail: { src: 'https://imgs.search.brave.com:8443/t.jpg' } }), null);
+  eq('image: credentials on the proxy host drop it', one({ thumbnail: { src: 'https://u:p@imgs.search.brave.com/t.jpg' } }), null);
+  eq('image: a sub-domain of the proxy is not the proxy', one({ thumbnail: { src: 'https://x.imgs.search.brave.com/t.jpg' } }), null);
+  eq('image: search.brave.com itself is not the proxy', one({ thumbnail: { src: 'https://search.brave.com/t.jpg' } }), null);
+  eq('image: a data: thumbnail drops it', one({ thumbnail: { src: 'data:image/png;base64,AAAA' } }), null);
+  eq('image: a file: thumbnail drops it', one({ thumbnail: { src: 'file:///tmp/x.png' } }), null);
+  const both = one({ thumbnail: { src: 'https://imgs.search.brave.com/s.jpg', original: 'https://a.example/o.jpg' }, properties: { url: 'https://a.example/full.jpg' }, meta_url: { favicon: 'https://a.example/favicon.ico' } });
+  eq('image: src kept; the off-proxy favicon becomes empty', [both.thumb, both.favicon], ['https://imgs.search.brave.com/s.jpg', '']);
+  ok('image: neither original nor properties.url reaches the page', !JSON.stringify(both).includes('a.example/o.jpg') && !JSON.stringify(both).includes('full.jpg'));
   const page = B.imagePage({ ok: true, results: Array.from({ length: 100 }, (_, i) => i) }, 2);
   eq('imagePage: the last slice of 100 is 80..99, no more', [page.results[0], page.results.length, page.more, page.total], [80, 20, false, 100]);
   eq('imagePage: first slice has more', [B.imagePage({ results: Array.from({ length: 41 }, (_, i) => i) }, 0).more, B.imagePage({ results: Array.from({ length: 40 }, (_, i) => i) }, 0).more], [true, false]);
@@ -111,6 +124,37 @@ ok('rich: no javascript: url anywhere', !JSON.stringify(rich).includes('javascri
 const insecure = F.richWeb('x');
 insecure.infobox.results[0].thumbnail = { src: 'http://insecure.example/i.png' };
 eq('rich: http infobox image dropped', B.shapeAnswer('web', insecure).rich.infobox.thumb, '');
+{
+  // Every tab: a picture anywhere but Brave's proxy is dropped, and there is no thumbnail.original fallback.
+  const ib = F.richWeb('x');
+  ib.infobox.results[0].thumbnail = { original: 'https://imgs.search.brave.com/orig.jpg' };
+  eq('rich: infobox thumbnail.original is no fallback', B.shapeAnswer('web', ib).rich.infobox.thumb, '');
+  const ib2 = F.richWeb('x');
+  ib2.infobox.results[0].thumbnail = { src: 'https://upload.wikimedia.example/c.png', original: 'https://imgs.search.brave.com/orig.jpg' };
+  eq('rich: infobox thumbnail off the proxy dropped (original not tried)', B.shapeAnswer('web', ib2).rich.infobox.thumb, '');
+  const web = F.web('x', 2);
+  web.web.results[0].meta_url.favicon = 'https://example0.com/favicon.ico';
+  web.web.results[1].thumbnail = { src: 'https://cdn.example/t.jpg' };
+  const ws = B.shapeAnswer('web', web);
+  eq('web: an off-proxy favicon is dropped', ws.results[0].favicon, '');
+  ok('web: an off-proxy thumbnail is dropped', !ws.results[1].thumb, JSON.stringify(ws.results[1]));
+  const vid = F.videos('x');
+  ok('videos: every thumb is the proxy, never the original', B.shapeAnswer('videos', vid).results.every((r) => r.thumb.indexOf('https://imgs.search.brave.com/') === 0) && !JSON.stringify(B.shapeAnswer('videos', vid)).includes('ytimg'));
+  vid.results[0].thumbnail = { original: 'https://i.ytimg.com/vi/x/hq.jpg' };
+  eq('videos: no src -> no thumb (original is no fallback)', B.shapeAnswer('videos', vid).results[0].thumb, '');
+}
+{
+  // search.html's CSP: images from Brave's proxy and the page's own file: logo, nothing else.
+  const html = fs.readFileSync(path.join(__dirname, 'search.html'), 'utf8');
+  const metas = html.match(/<meta http-equiv="Content-Security-Policy" content="[^"]*">/g) || [];
+  eq('csp: one CSP meta, exactly this policy', metas, ['<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src file:; style-src file:; img-src https://imgs.search.brave.com file:; base-uri \'none\'; form-action \'none\'">']);
+  const imgSrc = ((metas[0] || '').match(/img-src ([^;"]*)/) || [])[1];
+  eq('csp: img-src is exactly the proxy and file:', imgSrc, 'https://imgs.search.brave.com file:');
+  const logos = (html.match(/<img [^>]*src="([^"]*)"/g) || []).map((t) => t.match(/src="([^"]*)"/)[1]);
+  ok('csp: the page\'s own images are only the Brave logos in assets/brave/ (what file: is for)', logos.length > 0 && logos.every((u) => /^assets\/brave\/[\w-]+\.svg$/.test(u)), JSON.stringify(logos));
+  const pageJs = ['search.js', 'search-answer.js', 'newtab-theme.js', 'search.css'].map((f) => fs.readFileSync(path.join(__dirname, f), 'utf8')).join('\n');
+  ok('csp: the page makes no data: or blob: image (so neither is allowed)', !/data:image|createObjectURL|blob:/.test(pageJs));
+}
 const noTitle = F.richWeb('x');
 noTitle.infobox.results[0].title = '';
 ok('rich: an infobox with no title is not drawn', !('infobox' in B.shapeAnswer('web', noTitle).rich));

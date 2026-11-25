@@ -3,15 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<!-- Nothing on this page is fetched but its own files and Brave's https
-     thumbnails / favicons: no connect, no frames, no forms posting out.
+<!-- Nothing on this page is fetched but its own files and the thumbnails /
+     favicons Brave serves from its own image proxy, imgs.search.brave.com:
+     no connect, no frames, no forms posting out, no other image host.
      Results are built with createElement + textContent only (search.js),
      and so is Claude's answer (search-answer.js): model text never
      becomes markup. img-src file: is for Brave's logo in assets/brave/
-     (its API terms, section 4(d)); result images stay https only
-     (bravesearch.js imageHref), and Images tiles load only Brave's own
-     image proxy, imgs.search.brave.com (bravesearch.js proxyThumb). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; style-src file:; img-src https: data: file:; base-uri 'none'; form-action 'none'">
+     (its API terms, section 4(d)); every result picture on every tab is
+     the proxy over https (bravesearch.js imageHref) or nothing. No data:
+     or blob: image: the page makes none. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; style-src file:; img-src https://imgs.search.brave.com file:; base-uri 'none'; form-action 'none'">
 <title>Search</title>
 <!-- Quartz's own results page. A bundled, preload-less file:// guest like
      files.html: the theme, palette and accent arrive in the URL (read by

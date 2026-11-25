@@ -60,8 +60,12 @@ function check(cond, name, detail) {
 
 /* ---- the mock Brave, and fixture images ------------------------------------------------- */
 const apiLog = [];
-let imgBase = 'https://127.0.0.1:9/img/';   // nothing listens: images fail fast without --cert
-function localImages(obj) { return JSON.parse(JSON.stringify(obj).replace(/https:\/\/imgs\.search\.brave\.com\//g, imgBase)); }
+// The fixture keeps Brave's own proxy URLs: the page accepts no other image host (bravesearch.js
+// imageHref, search.html's CSP). Chromium's --host-resolver-rules maps that host to the local
+// image server (port 9 without --cert: nothing listens, images fail fast, Brave is never asked).
+const imgBase = 'https://imgs.search.brave.com/';
+let imgPort = 9;
+function localImages(obj) { return obj; }
 const api = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const key = String(req.headers['x-subscription-token'] || '');
@@ -175,7 +179,7 @@ const FAILS = [
       imgSrv = https.createServer({ cert: fs.readFileSync(path.join(CERT, 'cert.pem')), key: fs.readFileSync(path.join(CERT, 'key.pem')) }, (req, res) => {
         res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'max-age=600' }); res.end(fixtureSvg(req.url));
       });
-      imgBase = 'https://127.0.0.1:' + (await listen(imgSrv, 0)) + '/img/';
+      imgPort = await listen(imgSrv, 0);
     }
     fs.mkdirSync(SHOTS, { recursive: true });
     fs.rmSync(PROFILE_DIR, { recursive: true, force: true });
@@ -186,10 +190,11 @@ const FAILS = [
     if (!BEFORE) mock = await M.start();
     const env = Object.assign({}, process.env, { QUARTZ_BRAVE_API: 'http://127.0.0.1:' + apiPort + '/res/v1' }, mock ? { QUARTZ_CLAUDE_API: mock.base } : {});
     const args = ['.', '--remote-debugging-port=' + CDP_PORT, '--test-profile', '--profile-name=' + PROFILE, ...OFFSCREEN_ARGS];
+    args.push('--host-resolver-rules=MAP imgs.search.brave.com 127.0.0.1:' + imgPort);
     if (imgSrv) args.push('--ignore-certificate-errors');
     child = spawn(ELECTRON, args, { cwd: APP, stdio: 'ignore', env });
     watcher.watch(child.pid);
-    console.log('[e2e] quartz pid ' + child.pid + ' (' + APP + '), mock api :' + apiPort + (imgSrv ? ', images ' + imgBase : ', no images'));
+    console.log('[e2e] quartz pid ' + child.pid + ' (' + APP + '), mock api :' + apiPort + (imgSrv ? ', images ' + imgBase + ' on :' + imgPort : ', no images'));
 
     const ct = await waitTarget((x) => x.type === 'page' && /index\.html/.test(String(x.url)), 30000);
     chrome = await new Cdp(ct.webSocketDebuggerUrl).open();
