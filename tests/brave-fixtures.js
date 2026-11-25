@@ -81,6 +81,34 @@ function videos(q) {
   return { type: 'videos', query: { original: q, spellcheck_off: true, more_results_available: false }, results };
 }
 
+/**
+ * An image answer (Brave's ImageSearchApiResponse): n good results with proxied thumbnails, plus
+ * three that must be dropped: a thumbnail on the site itself (not Brave's proxy), a javascript:
+ * page and no thumbnail at all. Not paginated: no more_results_available.
+ */
+function images(q, n) {
+  const results = [];
+  const count = n == null ? 100 : n;
+  for (let i = 0; i < count; i++) {
+    results.push({
+      type: 'image_result',
+      title: 'Quartz crystal ' + i,
+      url: 'https://minerals.example/crystal-' + i,
+      source: 'minerals.example',
+      page_fetched: '2026-03-01T00:00:00Z',
+      thumbnail: { src: 'https://imgs.search.brave.com/img/thumb' + i + '.jpg', width: 500, height: 300 + (i % 4) * 50 },
+      properties: { url: 'https://minerals.example/full/' + i + '.jpg', placeholder: 'https://imgs.search.brave.com/img/ph' + i + '.jpg', width: 2000, height: 1400 },
+      meta_url: { scheme: 'https', netloc: 'minerals.example', hostname: 'www.minerals.example', favicon: fav('minerals'), path: '› crystal-' + i },
+      confidence: 'high',
+    });
+  }
+  results.splice(1, 0,
+    { type: 'image_result', title: 'Off-proxy', url: 'https://tracker.example/p', source: 'tracker.example', thumbnail: { src: 'https://tracker.example/pixel.jpg' } },
+    { type: 'image_result', title: 'Script page', url: 'javascript:alert(1)', source: 'x', thumbnail: { src: 'https://imgs.search.brave.com/img/x.jpg' } },
+    { type: 'image_result', title: 'No thumb', url: 'https://minerals.example/none', source: 'minerals.example' });
+  return { type: 'images', query: { original: q, spellcheck_off: true }, results, extra: { might_be_offensive: false } };
+}
+
 /** Brave's ErrorResponse model. */
 function error(status, code, detail, meta) {
   return { type: 'ErrorResponse', error: { id: '6f1c0f0e-0000-4000-8000-00000000' + String(status).padStart(4, '0'), status, code, detail, meta: meta || {} }, time: 1760400000 };
@@ -220,4 +248,4 @@ function richWeb(q) {
   };
 }
 
-module.exports = { web, news, videos, richWeb, error, ERRORS, rateHeaders, webResult };
+module.exports = { web, news, videos, images, richWeb, error, ERRORS, rateHeaders, webResult };

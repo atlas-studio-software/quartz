@@ -60,8 +60,12 @@ function check(cond, name, detail) {
 
 /* ---- the mock Brave, and fixture images ------------------------------------------------- */
 const apiLog = [];
-let imgBase = 'https://127.0.0.1:9/img/';   // nothing listens: images fail fast without --cert
-function localImages(obj) { return JSON.parse(JSON.stringify(obj).replace(/https:\/\/imgs\.search\.brave\.com\//g, imgBase)); }
+// The fixture keeps Brave's own proxy URLs: the page accepts no other image host (bravesearch.js
+// imageHref, search.html's CSP). Chromium's --host-resolver-rules maps that host to the local
+// image server (port 9 without --cert: nothing listens, images fail fast, Brave is never asked).
+const imgBase = 'https://imgs.search.brave.com/';
+let imgPort = 9;
+function localImages(obj) { return obj; }
 const api = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const key = String(req.headers['x-subscription-token'] || '');
@@ -71,6 +75,7 @@ const api = http.createServer((req, res) => {
   if (!key.startsWith('good-')) return send(422, F.ERRORS.badKey());
   if (u.pathname === '/res/v1/news/search') return send(200, localImages(F.news(q)));
   if (u.pathname === '/res/v1/videos/search') return send(200, localImages(F.videos(q)));
+  if (u.pathname === '/res/v1/images/search') { apiLog[apiLog.length - 1].images = { count: u.searchParams.get('count'), safe: u.searchParams.get('safesearch'), offset: u.searchParams.has('offset') }; return send(200, localImages(F.images(q))); }
   if (u.pathname === '/res/v1/web/search') return send(200, localImages(/claude/i.test(q) ? F.richWeb(q) : F.web(q, 8)));
   return send(404, F.error(404, 'NOT_FOUND', 'No such endpoint'));
 });
@@ -174,7 +179,7 @@ const FAILS = [
       imgSrv = https.createServer({ cert: fs.readFileSync(path.join(CERT, 'cert.pem')), key: fs.readFileSync(path.join(CERT, 'key.pem')) }, (req, res) => {
         res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'max-age=600' }); res.end(fixtureSvg(req.url));
       });
-      imgBase = 'https://127.0.0.1:' + (await listen(imgSrv, 0)) + '/img/';
+      imgPort = await listen(imgSrv, 0);
     }
     fs.mkdirSync(SHOTS, { recursive: true });
     fs.rmSync(PROFILE_DIR, { recursive: true, force: true });
@@ -185,14 +190,17 @@ const FAILS = [
     if (!BEFORE) mock = await M.start();
     const env = Object.assign({}, process.env, { QUARTZ_BRAVE_API: 'http://127.0.0.1:' + apiPort + '/res/v1' }, mock ? { QUARTZ_CLAUDE_API: mock.base } : {});
     const args = ['.', '--remote-debugging-port=' + CDP_PORT, '--test-profile', '--profile-name=' + PROFILE, ...OFFSCREEN_ARGS];
+    args.push('--host-resolver-rules=MAP imgs.search.brave.com 127.0.0.1:' + imgPort);
     if (imgSrv) args.push('--ignore-certificate-errors');
     child = spawn(ELECTRON, args, { cwd: APP, stdio: 'ignore', env });
     watcher.watch(child.pid);
-    console.log('[e2e] quartz pid ' + child.pid + ' (' + APP + '), mock api :' + apiPort + (imgSrv ? ', images ' + imgBase : ', no images'));
+    console.log('[e2e] quartz pid ' + child.pid + ' (' + APP + '), mock api :' + apiPort + (imgSrv ? ', images ' + imgBase + ' on :' + imgPort : ', no images'));
 
     const ct = await waitTarget((x) => x.type === 'page' && /index\.html/.test(String(x.url)), 30000);
     chrome = await new Cdp(ct.webSocketDebuggerUrl).open();
     await chrome.waitFor('!!(window.Settings && typeof getActiveTab === "function" && typeof setThemeMode === "function")', 20000);
+    // The first tab comes after main's session read (app.js loadSession): wait for it, not just the globals.
+    await chrome.waitFor('!!getActiveTab()', 20000);
     await chrome.ev("Settings.set({ searchEngine: 'brave-api' }), 1");
     const SEARCH_RE = /\/search\.html\?/;
     const search = async (text) => {
@@ -510,6 +518,55 @@ const FAILS = [
     s = await settle("s.kind === 'news' && s.phase === 'ok'");
     a = await A();
     check(s.results === 6 && a.hidden === true && a.view === 'idle', 'News tab: no answer panel, news results', s.results + ' / ' + a.view);
+
+    // ---- Images: one request, a grid of proxied thumbnails, pages from memory, a new tab per click ----
+    const imgCalls = () => apiLog.filter((x) => x.path === '/res/v1/images/search');
+    const i0 = imgCalls().length;
+    await page.ev("document.querySelector('.sr-tab[data-kind=images]').click(), 1");
+    s = await settle("s.kind === 'images' && s.phase === 'ok'");
+    a = await A();
+    const grid = await page.ev(`(() => {
+      const tiles = [...document.querySelectorAll('#sr-results > li.sr-image')];
+      const links = tiles.map((li) => li.querySelector('a.sr-img-link'));
+      const imgs = tiles.map((li) => li.querySelector('img'));
+      const cs = getComputedStyle(document.getElementById('sr-results'));
+      return { n: tiles.length, display: cs.display, cols: cs.gridTemplateColumns.split(' ').length,
+        blank: links.every((l) => l && l.target === '_blank' && /noopener/.test(l.rel)),
+        pages: links.every((l) => l && /^https:\/\/minerals\.example\/crystal-\d+$/.test(l.href)),
+        srcs: imgs.every((i) => !i || i.getAttribute('src').indexOf(${JSON.stringify(imgBase)}) === 0),
+        caps: tiles.every((li) => !!li.querySelector('.sr-img-title') && li.querySelector('.sr-img-host').textContent === 'minerals.example'),
+        next: !document.getElementById('sr-pager').hidden && !document.getElementById('sr-next').hidden && /[?&]page=1/.test(document.getElementById('sr-next').href) && /[?&]kind=images/.test(document.getElementById('sr-next').href),
+        side: document.getElementById('sr-side').hidden, qa: document.getElementById('qa').hidden };
+    })()`);
+    const ic = imgCalls().slice(i0);
+    check(ic.length === 1 && ic[0].images && ic[0].images.count === '100' && ic[0].images.safe === 'strict' && ic[0].images.offset === false,
+      'Images tab: ONE request to /images/search, count 100, safesearch strict, no offset', JSON.stringify(ic));
+    check(s.results === 40 && grid.n === 40 && grid.display === 'grid' && grid.cols >= 2 && grid.side && grid.qa && a.hidden === true,
+      'Images: 40 tiles in a grid of several columns; no side panel, no answer', JSON.stringify(grid));
+    check(grid.blank && grid.pages && grid.caps, 'Images: each tile is one link to the image\'s page, in a new tab, with its title and site', JSON.stringify(grid));
+    check(grid.srcs, 'Images: every thumbnail is the proxy URL Brave sent (the fixture\'s stand-in host)', String(grid.srcs));
+    check(grid.next, 'Images: Next goes to page 1 of Images', String(grid.next));
+    // keyboard: j selects the first tile and its caption shows; Escape clears it
+    await page.ev("document.activeElement && document.activeElement.blur && document.activeElement.blur(), document.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true })), 1");
+    await sleep(400);
+    const isel = await page.ev(`(() => { const li = document.querySelector('.sr-image.is-sel'); const cap = li && li.querySelector('.sr-img-cap');
+      return { sel: !!li, first: li === document.querySelector('#sr-results > li.sr-image'), focus: !!li && document.activeElement === li.querySelector('a.sr-img-link'), cap: cap ? getComputedStyle(cap).opacity : null }; })()`);
+    check(isel.isel && isel.first && isel.focus && isel.cap === '1', 'Images: j selects the first tile, focuses its link and shows its caption', JSON.stringify(isel));
+    await page.ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), 1");
+    check(await page.ev("!document.querySelector('.sr-nav.is-sel')"), 'Images: Escape clears the selection');
+    // Next: page 1 is a slice of the same answer, no new request
+    await page.ev("document.getElementById('sr-next').click(), 1");
+    s = await settle("s.kind === 'images' && s.page === 1 && s.phase === 'ok'");
+    const meta1 = await page.ev("document.getElementById('sr-meta').textContent");
+    check(s.results === 40 && imgCalls().length === i0 + 1 && /from memory/.test(meta1), 'Images page 2: 40 more from the same answer, no search spent', s.results + ' | ' + meta1 + ' | requests ' + (imgCalls().length - i0));
+    // a click opens the image's page in a NEW tab and leaves the results where they are
+    const before = await chrome.ev('tabs.length');
+    const searchTabId = await chrome.ev('activeTabId');
+    await page.ev("document.querySelector('#sr-results a.sr-img-link').click(), 1");
+    const imgTab = await chrome.waitFor(`(() => { const t = tabs.find((x) => /minerals\\.example\\/crystal-40/.test(String(x.url || ''))); return tabs.length === ${before} + 1 && t ? t.id : null; })()`, 8000).catch((e) => e.message);
+    check(typeof imgTab === 'number' && (await page.ev("location.href")).indexOf('kind=images') > 0, 'Images: a tile click opens its page in a new tab; the results page stays', String(imgTab));
+    if (typeof imgTab === 'number') await chrome.ev(`(closeTab(${imgTab}), activateTab(${JSON.stringify(searchTabId)}), 1)`).catch(() => null);
+    await sleep(300);
 
     // ---- REAL main with a key: claudeanswer.js against the mock Anthropic API, end to end ---------
     await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: muteId });

@@ -145,6 +145,9 @@ async function guest(urlRe, notId) {
     const ct = await waitTarget((x) => x.type === 'page' && /index\.html/.test(String(x.url)), 30000);
     chrome = await new Cdp(ct.webSocketDebuggerUrl).open();
     await chrome.waitFor('!!(window.Settings && window.Keywords && window.api && window.api.braveSearch && typeof getActiveTab === "function")', 20000);
+    // The strip comes after main's session read (app.js loadSession, up to SESSION_READ_TIMEOUT):
+    // typing before the first tab exists raced it (CI run 45464918537). Wait for the tab.
+    await chrome.waitFor('!!getActiveTab()', 20000);
     const shot = async (name) => {
       // An offscreen window never gets a real blur, so the omnibox panel the
       // test opened stays up; and the test profile's Look Sync toast is not

@@ -5,7 +5,9 @@
    address and the answer comes from main; this file never sees the
    Brave key and never fetches anything itself.
 
-     search.html?q=<text>&kind=web|news|videos&page=0..9
+     search.html?q=<text>&kind=web|news|videos|images&page=0..9
+                (images: page 0..2, slices of one answer; main says
+                 whether there is more)
                 &theme=&palette=&hue=      (read by newtab-theme.js)
 
    The contract with main (bravesearch.js):
@@ -31,7 +33,10 @@
 
    KEYS. / focuses the search box. j / k (or the arrow keys) move
    through results and cards; Enter opens the one that is selected.
-   Escape leaves the box or clears the selection.
+   Escape leaves the box or clears the selection. On Images the same
+   keys walk the tiles in reading order, and a tile opens the page the
+   image is on in a NEW tab (target=_blank: main's window-open handler
+   makes it a tab), so the results stay where they are.
 
    No silent failures: every way this can go wrong ends on the
    problem panel with what went wrong, in Brave's own words where
@@ -51,15 +56,16 @@
   'use strict';
 
   var NO_ANSWER_MS = 15000;
-  var KINDS = ['web', 'news', 'videos'];
-  var KIND_NAME = { web: 'All', news: 'News', videos: 'Videos' };
+  var KINDS = ['web', 'news', 'videos', 'images'];
+  var KIND_NAME = { web: 'All', news: 'News', videos: 'Videos', images: 'Images' };
   var MAX_PAGE = 9;
   var MAX_QUERY = 400;
 
   var params = new URLSearchParams(window.location.search);
   var query = String(params.get('q') || '').replace(/\s+/g, ' ').trim();
   var kind = KINDS.indexOf(params.get('kind')) >= 0 ? params.get('kind') : 'web';
-  var page = Math.max(0, Math.min(MAX_PAGE, parseInt(params.get('page') || '0', 10) || 0));
+  // Images has three pages (slices of one answer, bravesearch.js IMAGE_MAX_OFFSET); the others ten.
+  var page = Math.max(0, Math.min(kind === 'images' ? 2 : MAX_PAGE, parseInt(params.get('page') || '0', 10) || 0));
 
   var seq = 0;
   var timer = null;
@@ -118,6 +124,7 @@
   function webSearchUrl() {
     var base = kind === 'news' ? 'https://search.brave.com/news?q='
       : kind === 'videos' ? 'https://search.brave.com/videos?q='
+      : kind === 'images' ? 'https://search.brave.com/images?q='
         : 'https://search.brave.com/search?q=';
     return base + encodeURIComponent(query);
   }
@@ -302,6 +309,34 @@
     }
     li.appendChild(body);
     return navItem(li, t);
+  }
+
+  /**
+   * One image tile: Brave's proxied thumbnail, cropped to the picture's own shape (within a
+   * range, so one panorama cannot make a row of slivers), and on hover or selection the title
+   * and the site. The whole tile is one link to the page the image is on, opened in a new tab.
+   */
+  function imageItem(r) {
+    var li = el('li', 'sr-result sr-image');
+    var a = link(r.url, 'sr-img-link');
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.title = (r.title ? r.title + ' — ' : '') + (r.host || '');
+    if (r.width && r.height) {
+      var ratio = Math.max(0.6, Math.min(1.9, r.width / r.height));
+      a.style.setProperty('--ar', ratio.toFixed(3));
+    }
+    var i = img(r.thumb, function () { a.classList.add('is-empty'); i.remove(); });
+    i.onload = function () { a.classList.add('has-img'); };
+    a.appendChild(i);
+    var cap = el('span', 'sr-img-cap');
+    var t = el('span', 'sr-img-title');
+    appendMarked(t, r.title);
+    cap.appendChild(t);
+    cap.appendChild(el('span', 'sr-img-host', r.host || ''));
+    a.appendChild(cap);
+    li.appendChild(a);
+    return navItem(li, a);
   }
 
   /* ---------------------------------------------------------- Brave's modules (All only) */
@@ -622,6 +657,10 @@
     setMeta('Searching Brave…');
     var list = $('sr-results');
     list.setAttribute('aria-busy', 'true');
+    if (kind === 'images') {
+      for (var g = 0; g < 12; g++) list.appendChild(el('li', 'sr-result sr-image sr-skeleton sr-sk-tile'));
+      return;
+    }
     for (var i = 0; i < 5; i++) list.appendChild(skeletonItem(kind !== 'web'));
   }
 
@@ -683,7 +722,7 @@
       });
       return;
     }
-    var make = kind === 'news' ? newsItem : kind === 'videos' ? videoItem : webItem;
+    var make = kind === 'news' ? newsItem : kind === 'videos' ? videoItem : kind === 'images' ? imageItem : webItem;
     var layout = rich && rich.layout ? rich.layout : null;
     var mainOrder = layout && Array.isArray(layout.main) ? layout.main : results.map(function (_, i) { return { t: 'web', i: i }; });
     var placed = 0;
@@ -728,7 +767,7 @@
     var bits = [(page > 0 ? 'Page ' + (page + 1) + ' · ' : '') + results.length + (results.length === 1 ? ' result' : ' results')];
     if (a.cached) bits.push('from memory, no search spent');
     setMeta(bits.join(' · '));
-    var prev = page > 0, next = !!a.more && page < MAX_PAGE;
+    var prev = page > 0, next = !!a.more && page < (kind === 'images' ? 2 : MAX_PAGE);
     if (prev || next) {
       $('sr-prev').hidden = !prev;
       $('sr-next').hidden = !next;

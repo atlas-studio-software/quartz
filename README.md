@@ -318,8 +318,9 @@ And **only when you use the feature**:
 - the Phone page: the first time it opens, it downloads Android platform-tools from dl.google.com
   and the scrcpy server from GitHub, then talks to your phone over adb;
 - features that take your own API key, which send your query or ticker symbols and that key to that
-  service: Brave Search, Anthropic (AI answers), Finnhub (stocks; Yahoo Finance gets only the ticker
-  symbols), TMDB (Lumen);
+  service: Brave Search (`api.search.brave.com`), Anthropic (AI answers), Finnhub (stocks; Yahoo
+  Finance gets only the ticker symbols), TMDB (Lumen). Quartz's search results page, including
+  Images, then loads thumbnails from Brave's image proxy (`imgs.search.brave.com`), without the key;
 - pinned score cards (ESPN and NHL feeds), refreshed while a card is pinned, also after a restart;
 - Lumen: the streaming services you turn on (with your own logins), YouTube for Lumen search, and
   their thumbnails and previews;
