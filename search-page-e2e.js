@@ -532,7 +532,7 @@ const FAILS = [
       const cs = getComputedStyle(document.getElementById('sr-results'));
       return { n: tiles.length, display: cs.display, cols: cs.gridTemplateColumns.split(' ').length,
         blank: links.every((l) => l && l.target === '_blank' && /noopener/.test(l.rel)),
-        pages: links.every((l) => l && /^https:\/\/minerals\.example\/crystal-\d+$/.test(l.href)),
+        pages: links.every((l) => l && /^https:\\/\\/minerals\\.example\\/crystal-\\d+$/.test(l.href)),
         srcs: imgs.every((i) => !i || i.getAttribute('src').indexOf(${JSON.stringify(imgBase)}) === 0),
         caps: tiles.every((li) => !!li.querySelector('.sr-img-title') && li.querySelector('.sr-img-host').textContent === 'minerals.example'),
         next: !document.getElementById('sr-pager').hidden && !document.getElementById('sr-next').hidden && /[?&]page=1/.test(document.getElementById('sr-next').href) && /[?&]kind=images/.test(document.getElementById('sr-next').href),
@@ -551,7 +551,7 @@ const FAILS = [
     await sleep(400);
     const isel = await page.ev(`(() => { const li = document.querySelector('.sr-image.is-sel'); const cap = li && li.querySelector('.sr-img-cap');
       return { sel: !!li, first: li === document.querySelector('#sr-results > li.sr-image'), focus: !!li && document.activeElement === li.querySelector('a.sr-img-link'), cap: cap ? getComputedStyle(cap).opacity : null }; })()`);
-    check(isel.isel && isel.first && isel.focus && isel.cap === '1', 'Images: j selects the first tile, focuses its link and shows its caption', JSON.stringify(isel));
+    check(isel.sel && isel.first && isel.focus && isel.cap === '1', 'Images: j selects the first tile, focuses its link and shows its caption', JSON.stringify(isel));
     await page.ev("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), 1");
     check(await page.ev("!document.querySelector('.sr-nav.is-sel')"), 'Images: Escape clears the selection');
     // Next: page 1 is a slice of the same answer, no new request
