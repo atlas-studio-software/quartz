@@ -254,6 +254,9 @@ const TESTS = [
   // The results page's Brave proxy pictures are asked for again on a second load and are not in the profile's
   // Cache_Data after a graceful quit, while a plain page's picture on the same host is (the control).
   { name: 'imgcache-e2e', file: 'imgcache-e2e.js', e2e: true },
+  // Quartz's own results page against a mock Brave API and a mock Anthropic API: web, news, video,
+  // Images and the AI answer. Run with no --cert here, so its pictures fail fast and Brave is never asked.
+  { name: 'search-page-e2e', file: 'search-page-e2e.js', e2e: true },
   { name: 'claudeanswer-e2e', file: 'claudeanswer-e2e.js', e2e: true },
   { name: 'toprow-e2e', file: 'toprow-e2e.js', e2e: true },
   // The daily paths (tests/e2e-kit.js): session restore across restarts, tab sleep and wake,
