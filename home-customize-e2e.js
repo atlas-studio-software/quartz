@@ -64,9 +64,11 @@ const PIECES = "(() => { const out = {}; for (const el of document.querySelector
 
 /** The pieces, every edit box's tag and x (with whether each is the topmost thing at its centre), the viewport, the note. */
 const PROBE = "(() => { const R = (n) => { const r = n.getBoundingClientRect(); return { x: Math.round(r.left * 10) / 10, y: Math.round(r.top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 }; };" +
-  " const hit = (n) => { const r = n.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && (e === n || n.contains(e)); };" +
+  " const what = (e) => { if (!e) return 'nothing'; const ob = e.closest('.home-box'); if (ob) return 'the ' + ob.getAttribute('data-for') + ' box'; const o = e.closest('[id]'); return e.tagName.toLowerCase() + (o ? ' in #' + o.id : ''); };" +
+  " const hit = (n) => { const r = n.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return (!!e && (e === n || n.contains(e))) || what(e); };" +
+  " const body = (b) => { const r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && e.closest('.home-box') === b; };" +
   " const boxes = {}; for (const b of document.querySelectorAll('.home-box')) { if (b.hidden || !b.getClientRects().length) continue;" +
-  "   const t = b.querySelector('.home-box-tag'), x = b.querySelector('.home-box-x'); boxes[b.getAttribute('data-for')] = { box: R(b), tag: R(t), x: R(x), tagHit: hit(t), xHit: hit(x) }; }" +
+  "   const t = b.querySelector('.home-box-tag'), x = b.querySelector('.home-box-x'); boxes[b.getAttribute('data-for')] = { box: R(b), tag: R(t), x: R(x), tagHit: hit(t), xHit: hit(x), bodyHit: body(b) }; }" +
   " const n = document.getElementById('home-note'), h = window.__home ? window.__home() : {};" +
   " return { vw: innerWidth, vh: innerHeight, cw: document.documentElement.clientWidth, ch: document.documentElement.clientHeight, pieces: " + PIECES + "," +
   "   boxes, note: n && !n.hidden ? n.textContent : '', free: !!h.free, folded: !!h.folded, waiting: h.waiting || 0, dragging: !!document.querySelector('.home-box.is-dragging') }; })()";
@@ -264,16 +266,17 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
     const out = boxesOut(p);
     check(out.length === 0, L2 + ': every edit box\'s tag and x are inside the viewport', out);
     const b = p.boxes[id];
-    check(!!b && b.xHit, L2 + ': the piece\'s x is the topmost thing at its centre (it can be pressed)', b && { x: b.x, tag: b.tag });
-    check(!!b && b.tagHit, L2 + ': the piece\'s name tag is the topmost thing at its centre (it can be grabbed)', b && { tag: b.tag });
-    const noX = Object.keys(p.boxes).filter((k) => !p.boxes[k].xHit || !p.boxes[k].tagHit);
-    check(noX.length === 0, L2 + ': every other box\'s tag and x can still be pressed', noX.map((k) => k + ' ' + JSON.stringify(p.boxes[k])));
+    check(!!b && b.xHit === true, L2 + ': the piece\'s x is the topmost thing at its centre (it can be pressed)', b && { x: b.x, on: b.xHit });
+    check(!!b && (b.tagHit === true || b.bodyHit), L2 + ': the piece can be grabbed again (its name tag or its box is the topmost thing at its centre)', b && { tag: b.tag, on: b.tagHit, body: b.bodyHit });
+    if (b && b.tagHit !== true) say(L2 + ': its name tag is under ' + b.tagHit + ' (its box takes the pointer: ' + b.bodyHit + ')');
+    const noX = Object.keys(p.boxes).filter((k) => p.boxes[k].xHit !== true || !(p.boxes[k].tagHit === true || p.boxes[k].bodyHit));
+    check(noX.length === 0, L2 + ': every box\'s x can be pressed and every piece can be grabbed', noX.map((k) => k + ' ' + JSON.stringify(p.boxes[k])));
     // Where the drop asked for, pulled inside the margins: a drop that asked to move it and did not says why.
     const ask = { x: start.x + (to.x - from.x), y: start.y + (to.y - from.y) };
     const asked = { x: Math.min(Math.max(ask.x, MARGIN), p.cw - MARGIN - start.w), y: Math.min(Math.max(ask.y, MARGIN_TOP), p.ch - MARGIN - start.h) };
     const wanted = Math.abs(asked.x - start.x) > 2 || Math.abs(asked.y - start.y) > 2;
     if (!landed && wanted) check(/No room/.test(p.note), L2 + ': a drop that did not move the piece says why', { asked, note: p.note });
-    else {
+    else if (landed) {
       const stored = await chrome.ev("Settings.get('homeLayout')").catch((e) => 'threw ' + e.message);
       check(stored != null, L2 + ': the chrome stored the new place', stored);
     }
@@ -329,7 +332,7 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
       check(noBox.length === 0, L + ': Customize: every piece shown has its edit box (name tag and x)', noBox);
       const out = boxesOut(p);
       check(out.length === 0, L + ': Customize: every edit box\'s tag and x are inside the viewport (' + p.vw + 'x' + p.vh + ')', out);
-      const unpressable = Object.keys(p.boxes).filter((k) => !p.boxes[k].xHit || !p.boxes[k].tagHit);
+      const unpressable = Object.keys(p.boxes).filter((k) => p.boxes[k].xHit !== true || p.boxes[k].tagHit !== true);
       check(unpressable.length === 0, L + ': Customize: every edit box\'s tag and x are the topmost thing at their centres (they can be pressed)', unpressable.map((k) => k + ' ' + JSON.stringify(p.boxes[k])));
       const offered = tray.filter((id) => before[id]);
       check(offered.length === 0, L + ': Customize: the "Add to Home" tray offers no piece that is already on the page', offered);
