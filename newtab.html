@@ -381,12 +381,26 @@
      only ever told whether one is set.
 
      Both canvases are drawn by newtab.js at most twice a second and only
-     when a number actually moved. Nothing here animates. -->
+     when a number actually moved. Nothing here animates.
+
+     Three sizes (data-size, picked in Customize mode, kept by the chrome as
+     Settings 'marketsSize'): s = the head and the first symbol's line,
+     m = the head and up to four lines (the default, and what this markup
+     is), l = the chart box, the lines and the foot. In S and M the + sits
+     in the head and "As of" is the chip's tooltip; in L newtab.js moves
+     the + and its field back to the foot. -->
 <section id="mod-stocks" class="module module-stocks" aria-label="Markets"
-         data-piece="markets" data-kind="card" data-state="loading" hidden>
+         data-piece="markets" data-kind="card" data-state="loading" data-size="m" hidden>
   <div class="stk-head">
     <p class="stk-caption">Markets</p>
-    <span id="stk-market" class="stk-market" data-market="closed">Closed</span>
+    <span id="stk-tools" class="stk-tools">
+      <span id="stk-market" class="stk-market" data-market="closed">Closed</span>
+      <button id="stk-add" class="stk-add" type="button" aria-label="Add a symbol" title="Add a symbol">+</button>
+      <!-- Shown in place of the button while a ticker is being typed. -->
+      <input id="stk-add-field" class="stk-add-field" type="text" hidden
+             maxlength="12" autocomplete="off" spellcheck="false"
+             placeholder="Ticker" aria-label="Add a symbol">
+    </span>
   </div>
 
   <!-- The one-line states: no key, a refused key, nothing to draw. -->
@@ -407,12 +421,10 @@
        reach the selection at all. -->
   <ul id="stk-rows" class="stk-rows"></ul>
 
+  <!-- L only. The + and its field come here in L (newtab.js); #stk-as-of
+       stays here in every size: in S and M it is hidden and its words are
+       the chip's tooltip. -->
   <div class="stk-foot">
-    <button id="stk-add" class="stk-add" type="button" aria-label="Add a symbol">+</button>
-    <!-- Shown in place of the button while a ticker is being typed. -->
-    <input id="stk-add-field" class="stk-add-field" type="text" hidden
-           maxlength="12" autocomplete="off" spellcheck="false"
-           placeholder="Ticker" aria-label="Add a symbol">
     <span id="stk-as-of" class="stk-as-of"></span>
   </div>
 </section>

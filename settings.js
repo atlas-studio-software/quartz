@@ -45,6 +45,8 @@
  *     bgMigration:  1 once the one-time move to 'desktop' ran
  *     claudeSkipMigration: 1 once the one-time skip-permissions check ran
  *     lookSync:     true | false,           // "Match Helm and Mantle"
+ *     marketsSize:  's'|'m'|'l',             // the Home's Markets card; absent
+ *                                           // (and anything else) reads 'm'
  *     glass:        { dark: { blurPx, dim, panel, dimAuto? }, light: { ... },
  *                     render: 'picture' }    // shared through Look Sync
  *     music:        { enabled, source: 'ambient'|'files',
@@ -273,6 +275,13 @@
        rather than freezing this build's. homelayout.js owns the shape and
        the rules; homeLayout() below always answers a complete layout. */
     homeLayout: null,
+    /* The Home's Markets card size, chosen in the Home's Customize mode:
+       's' (the header and the first symbol), 'm' (up to four symbol lines)
+       or 'l' (the chart box, the lines and the foot). Read through
+       normalizeMarketsSize, so an absent key (every profile from before the
+       sizes) and any value that is not one of the three read as 'm'. Nothing
+       writes it until the user picks a size: there is no migration. */
+    marketsSize: 'm',
     /* Quiet lobby music while nothing else is making a sound. The tracks are
        referenced, never copied: only a path and the name a row shows. See the
        Idle music block below for what each key means. */
@@ -532,6 +541,7 @@
       case 'lookSync': return value !== false;
       case 'ownBackground': return normalizeOwnBackground(value);
       case 'accentHue': return normalizeHue(value);
+      case 'marketsSize': return normalizeMarketsSize(value);
       case 'bgMigration': return value === 1 ? 1 : 0;
       case 'claudeSkipMigration': return value === 1 ? 1 : 0;
       /* Only an explicit true skips the prompts; anything else asks. */
@@ -672,6 +682,11 @@
     if (!value || typeof value !== 'object') return null;
     if (!isOwnKind(backgroundKindOf(value.kind))) return null;
     return normalizeBackground(value);
+  }
+
+  /** The Markets card size: exactly 's', 'm' or 'l'; anything else is 'm'. */
+  function normalizeMarketsSize(value) {
+    return value === 's' || value === 'l' ? value : 'm';
   }
 
   /** null, or an integer hue 0..360 (the shared store rejects non-integers). */
@@ -1642,6 +1657,21 @@
   function resetHomeLayout() {
     set({ homeLayout: null });
     return homeLayout();
+  }
+
+  /** The Markets card size as stored: 's' | 'm' | 'l', 'm' when absent or unknown. */
+  function marketsSize() {
+    return normalizeMarketsSize(get('marketsSize'));
+  }
+
+  /**
+   * Store the Markets card size (from the Home's Customize mode, through
+   * app.js). The value is validated here, whoever sent it: anything but
+   * 's', 'm' or 'l' is stored as 'm'. Answers the size stored now.
+   */
+  function setMarketsSize(size) {
+    set({ marketsSize: normalizeMarketsSize(size) });
+    return marketsSize();
   }
 
   /**
@@ -9536,6 +9566,11 @@
     setHomeLayout: setHomeLayout,
     applyHomeOp: applyHomeOp,
     resetHomeLayout: resetHomeLayout,
+    /* The Home's Markets card size: marketsSize() -> 's' | 'm' | 'l' (absent
+       or unknown = 'm'); setMarketsSize(v) validates, stores and announces
+       'marketsSize' to listeners, which is how app.js re-pushes the page. */
+    marketsSize: marketsSize,
+    setMarketsSize: setMarketsSize,
 
     /* The new tab's app dock, in the order the page shows it: an installed
        app's id, a 'web:<slug>' or a 'term:<program>', each either as a bare
@@ -9604,6 +9639,7 @@
     _normalizeGlass: normalizeGlass,
     _normalizeOwnBackground: normalizeOwnBackground,
     _normalizeHue: normalizeHue,
+    _normalizeMarketsSize: normalizeMarketsSize,
     _bgKinds: BG_KINDS,
     _renderLookSync: renderLookSync,
     _renderGlass: renderGlass,

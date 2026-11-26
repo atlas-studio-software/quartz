@@ -3400,6 +3400,93 @@ body.home-unfold { --home-fold: 0; }
   .module-stocks .stk-chart:active, .module-stocks .stk-add:active { scale: none; }
 }
 
+/* --- markets: three sizes, S / M / L (data-size on #mod-stocks) --------
+   Picked in the Home's Customize mode, kept by the chrome (Settings
+   'marketsSize', absent = M). The card's own numbers, at any rail width
+   (.module.frost pads 16 all round; the head is 28, pulled up 4):
+     S  16 - 4 + 28 + 8 + 1 x 28 + 16                          =  92
+     M  16 - 4 + 28 + 8 + 4 x 28 + 16                          = 176
+     L  16 - 4 + 28 + 12 + 92 + 8 + 4 x 32 + 8 + 28 + 16       = 332  (the card as it was)
+   In S and M there is no chart box and no foot: the + sits in the head
+   (newtab.js moves it), "As of" is the chip's tooltip, and a line opens the
+   big chart for its symbol, growing from that line. No new colours, radii
+   or type: everything below is the card's own tokens. */
+.module-stocks .stk-tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
+
+.module-stocks:is([data-size="s"], [data-size="m"]) .stk-head { margin-bottom: 8px; }
+.module-stocks:is([data-size="s"], [data-size="m"]) .stk-chart,
+.module-stocks:is([data-size="s"], [data-size="m"]) .stk-foot { display: none; }
+.module-stocks:is([data-size="s"], [data-size="m"]) .stk-rows { margin-top: 0; }
+.module-stocks:is([data-size="s"], [data-size="m"]) .stk-row { height: 28px; }
+.module-stocks:is([data-size="s"], [data-size="m"]) .stk-drop { top: 7px; }   /* (28 - 14) / 2 */
+.module-stocks[data-size="m"] .stk-rows > li:nth-child(n + 5) { display: none; }   /* up to 4 lines */
+.module-stocks[data-size="s"] .stk-rows > li:nth-child(n + 2) { display: none; }   /* the first line only */
+
+/* No key, a refused key: the note is the whole card in every size, so the
+   + in the head goes with the rows, as the foot's did. */
+.module-stocks:is([data-state="nokey"], [data-state="rejected"]) .stk-tools > .stk-add,
+.module-stocks:is([data-state="nokey"], [data-state="rejected"]) .stk-tools > .stk-add-field { display: none; }
+
+/* Customize mode: the card is inert, and the size control (below) takes
+   the place of the head's +, so the head shows the title, the control and
+   the chip, never crowded. */
+.home.is-editing .module-stocks .stk-tools > .stk-add,
+.home.is-editing .module-stocks .stk-tools > .stk-add-field { display: none; }
+
+/* The size control. It lives on the Markets card's edit box (the layer of
+   boxes over the inert pieces), so it can be pressed while the card cannot,
+   and sits in the card's head row: the box is the card plus 6 all round,
+   so the head's top is 6 + 16 - 4 = 18 into the box and the control (28
+   tall, like the head) fills that row. newtab.js puts it 8 left of the chip
+   and never closer than 8 to the title (homeBoxExtras.markets.place).
+   Clear of the box's own furniture: the name tag and the x hang 11 above
+   the box's top edge and reach 11 below it (box y -11..11, the card's
+   -17..5), the x centred on the box's top-right corner (the card's right
+   edge -5..+17), so neither comes within 7 of the head row (the card's
+   12..40) or of the chip, which ends 16 inside the card's right edge.
+   Width 2 + 2 x 2 + 3 x 24 + 2 x 2 = 82; at the narrowest rail (280, 248
+   inside) the title (about 50), the control and the widest chip
+   ("After hours", about 94) need 50 + 8 + 82 + 8 + 94 = 242. */
+.home-box-size {
+  position: absolute;
+  top: 18px;
+  left: calc(50% - 41px);          /* centred until newtab.js places it */
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-m);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-1);
+  cursor: default;
+}
+.home-box-size[hidden] { display: none; }
+.home-box-size button {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color            var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
+}
+.home-box-size button:hover { color: var(--text); }
+.home-box-size button[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
+.home-box-size button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+@media (prefers-reduced-motion: reduce) {
+  .home-box-size button { transition: none; }
+}
+
 /* --- the big chart ---------------------------------------------- */
 .stk-big {
   position: fixed;
