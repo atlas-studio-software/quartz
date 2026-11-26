@@ -164,6 +164,9 @@ const TESTS = [
   { name: 'islands', file: 'islands-harness.js' },
   // Markets' charts (stockchart.js): scale, labels in their own gutter, the crosshair, which ranges the data can show.
   { name: 'stockchart', file: 'stockchart-harness.js' },
+  // The Home's Markets card sizes, S / M / L: the stored size's validation (absent = M, no migration), a save
+  // then a fresh load, app.js's `newtab:markets` line, and the heights and lines per size read off newtab.css.
+  { name: 'markets-size', file: 'tests/markets-size-test.js' },
   // The default Home (homelayout.js): Clock, logo + Search, Markets; a customised Home keeps its choice; three columns down to 1024px.
   { name: 'homelayout', file: 'homelayout-harness.js' },
   // tools/css-lint.js: raw radii and type sizes off tokens.css's scale, the old --fg names, unused
