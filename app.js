@@ -12476,6 +12476,7 @@ function navigateActiveTab(input) {
 
   tab.url = url;
   tab.pendingNavUrl = null;  // this address replaces any that was waiting for the guest
+  tab.pendingNavFrom = null;
 
   if (isViewUsable(tab)) {
     try {
@@ -12492,7 +12493,10 @@ function navigateActiveTab(input) {
   // (after it was attached to the page, before the guest is: the guest loads
   // the src it was built with). That is exactly where a search typed at launch
   // lands, behind the strip's first tab. The address waits on the tab as well,
-  // and the first dom-ready loads it if the guest came up anywhere else.
+  // with the src the guest was built with: the first dom-ready loads it only if
+  // the guest came up on that one, i.e. the change really was dropped.
+  const builtWith = tab.viewEl.getAttribute('src') || '';
+  try { tab.pendingNavFrom = builtWith ? new URL(builtWith, window.location.href).href : ''; } catch (err) { tab.pendingNavFrom = builtWith; }
   tab.pendingNavUrl = url;
   tab.viewEl.setAttribute('src', url);
 }
@@ -12505,14 +12509,19 @@ function sameAddress(a, b) {
 
 /**
  * The first dom-ready after navigateActiveTab() had to go through src: when
- * the guest is not on the address the user asked for (its creation took the
- * old src), it goes there now. Once per typed address; one URL read.
+ * the guest is still on the address it was built with (its creation took the
+ * old src and dropped the change), it goes to the typed one now. Anywhere else
+ * means the typed navigation happened, redirects and all, and a second load
+ * could spend a one-time link: nothing more is done. Once per typed address;
+ * one URL read.
  */
 function takePendingNav(tab) {
   const want = tab.pendingNavUrl;
+  const from = tab.pendingNavFrom;
   if (!want) return;
   tab.pendingNavUrl = null;
-  if (sameAddress(readCurrentUrl(tab), want)) return;
+  tab.pendingNavFrom = null;
+  if (!from || !sameAddress(readCurrentUrl(tab), from)) return;
   tab.url = want;
   try {
     const pending = tab.viewEl.loadURL(want);
