@@ -1,5 +1,6 @@
 // brightcheck-harness.js - pure-node test for brightcheck.js (run: node brightcheck-harness.js).
-// The islands' brightness check (dark): a thin adapter over look-sync's own v2.1 liftAlpha, full RGB.
+// The islands' brightness check: a thin adapter over look-sync's own v2.1 liftAlpha, full RGB, and its v2.3
+// separation (panelLift with { separate: true }: the film laid and the separation layer over it).
 // The shared vectors are tests/lift-vectors-test.js. One summary line: "brightcheck: N passed, M failed".
 'use strict';
 const fs = require('fs');
@@ -39,11 +40,26 @@ check(B.alphaFor(flat([255, 255, 255]), 0.9) === 0, 'Dim 90%: the picture is dar
   check(B.alphaFor(five.slice().reverse(), 0.2) === B.alphaFor(five, 0.2), 'sample order does not matter');
 }
 
-/* ---- filmFor: panelLift's answer in dark ---- */
+/* ---- filmFor: panelLift's answer in dark, with separation (look-sync v2.3, { separate: true }) ---- */
 {
   const on = B.filmFor(flat([255, 255, 255]), 0.2, true);
-  const ref = LS.panelLift({ glass: { dark: { dim: 0.2 } } }, 'dark', flat([255, 255, 255]));
-  check(on.alpha === ref.alpha && on.check === ref.check && on.film.join() === ref.film.join() && on.text === ref.text, 'check on: the same as panelLift', { on, ref });
+  const ref = LS.panelLift({ glass: { dark: { dim: 0.2 } } }, 'dark', flat([255, 255, 255]), { separate: true });
+  check(on.alpha === ref.alpha && on.check === ref.check && on.film.join() === ref.film.join() && on.text === ref.text &&
+    on.sep === ref.sep && on.sepRgb.join() === ref.sepRgb.join(), 'check on: the same as panelLift with separate', { on, ref });
+  check(B.separates === true && B.sepMissing === '' && B.SEP_RGB.dark.join() === '255,255,255' && B.SEP_RGB.light.join() === '10,12,14',
+    'the vendored panelLift separates; the layer is white in dark, #0A0C0E in light', B.SEP_RGB);
+  const deep = B.filmFor(flat([17, 32, 35]), 0.2, true);
+  const deepRef = LS.panelLift({ glass: { dark: { dim: 0.2 } } }, 'dark', flat([17, 32, 35]), { separate: true });
+  check(deep.base === 0 && deep.alpha === deepRef.alpha && deep.sep === deepRef.sep && deep.sep > 0 && deep.separate === 'on',
+    'over a dark picture: no film from the check, a white separation layer (as panelLift)', deep);
+  const pale = B.filmFor(flat([255, 255, 255]), 0.2, true, 'light');
+  const paleRef = LS.panelLift({ glass: { light: { dim: 0.2 } } }, 'light', flat([255, 255, 255]), { separate: true });
+  check(pale.sep === paleRef.sep && pale.sep > 0 && pale.sepRgb.join() === '10,12,14', 'light over white: the #0A0C0E shade (as panelLift)', pale);
+  const low = B.filmFor(flat([17, 32, 35]), 0, true);
+  check(low.sep === 0 && low.alpha === B.alphaFor(flat([17, 32, 35]), 0) && /^off: the Dim 0.00 is outside 0.20 to 0.90/.test(low.separate),
+    'a Dim panelLift does not take (0): the check alone, and it says why', low.separate);
+  const offSep = [B.filmFor(flat([17, 32, 35]), 0.2, false), B.filmFor(flat([255, 255, 255]), 0.2, false, 'light')];
+  check(offSep.every((r) => r.alpha === 0 && r.sep === 0 && r.check === 'off'), 'check off: no film and no separation layer, both themes', offSep);
   const off = B.filmFor(flat([255, 255, 255]), 0.2, false);
   const refOff = LS.panelLift({ glass: { dark: { dim: 0.2, dimAuto: false } } }, 'dark', flat([255, 255, 255]));
   check(off.alpha === 0 && off.check === 'off' && off.text === refOff.text, 'check off (dimAuto false): 0, the same as panelLift', { off, refOff });
@@ -85,7 +101,9 @@ check(B.alphaFor(flat([255, 255, 255]), 0.9) === 0, 'Dim 90%: the picture is dar
   const geo = { ox: 0, oy: 0, cw: 1000, ch: 500 }, rect = { x: 0, y: 0, w: 1000, h: 500 };
   const s = F.samplesFromPixels({ w, h, px }, geo, rect);
   check(s && s.length === 40 && s[0].join() === '230,200,120' && s[39].join() === '30,40,60', 'frost.js reads 40 full-colour samples, in liftPoints order (column by column)', s && [s[0], s[39]]);
-  check(F.filmFromPixels({ w, h, px }, geo, rect, 0.2, true) === B.alphaFor(s, 0.2), 'frost film = alphaFor(samples, dim)');
+  const fl = F.liftFromPixels({ w, h, px }, geo, rect, 0.2, true);
+  check(F.filmFromPixels({ w, h, px }, geo, rect, 0.2, true) === B.filmFor(s, 0.2, true).alpha && fl.base === B.alphaFor(s, 0.2) && fl.sep === B.filmFor(s, 0.2, true).sep,
+    'frost film = filmFor(samples, dim) (with separation); its base = alphaFor(samples, dim)');
   check(F.filmFromPixels({ w, h, px }, geo, rect, 0.2, false) === 0, 'frost film with the check off: 0');
 }
 

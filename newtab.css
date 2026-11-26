@@ -3496,7 +3496,8 @@ body.home-unfold { --home-fold: 0; }
   --frost-soft: none;
   --isl-float: var(--float);
 }
-/* The design's island (its .frost): the hover sheen on top, the brightness
+/* The design's island (its .frost): the hover sheen on top, the separation
+   layer (look-sync v2.3: --sep of --sep-rgb, frost.js; 0 = none), the brightness
    check's film, the wash, the blurred picture; no edge, the design's
    --float under it and its text shadow on the ink. Every card (the System
    card and a lone Apps card too), the search box and the Edit pencil. */
@@ -3506,6 +3507,7 @@ body.home-unfold { --home-fold: 0; }
 .home-edit-btn {
   background:
     linear-gradient(rgb(var(--sheen-rgb) / var(--sheen, 0)), rgb(var(--sheen-rgb) / var(--sheen, 0))),
+    linear-gradient(rgb(var(--sep-rgb, var(--island-sep-rgb)) / var(--sep, 0)), rgb(var(--sep-rgb, var(--island-sep-rgb)) / var(--sep, 0))),
     linear-gradient(rgb(var(--island-film-rgb) / var(--film, 0)), rgb(var(--island-film-rgb) / var(--film, 0))),
     linear-gradient(rgb(var(--wash-rgb) / var(--chrome-glass-a, 0.2)), rgb(var(--wash-rgb) / var(--chrome-glass-a, 0.2))),
     var(--frost) var(--fx, 0px) var(--fy, 0px) / var(--fw, 100vw) var(--fh, 100vh) no-repeat,
@@ -3565,11 +3567,13 @@ body.home-unfold { --home-fold: 0; }
 
 /* The shortcut chips and the Saved tiles: small islands (frost.js lines them
    up by selector, newtab.js frostHome). They lose their live blur; a hover
-   lights them with one fill, the only time an island has one. */
+   lights them with one fill, the only time an island has one. The layers are
+   the .frost ones: hover fill, separation layer, film, wash, picture. */
 .chip,
 .rtile {
   background:
     linear-gradient(var(--frost-hover, transparent), var(--frost-hover, transparent)),
+    linear-gradient(rgb(var(--sep-rgb, var(--island-sep-rgb)) / var(--sep, 0)), rgb(var(--sep-rgb, var(--island-sep-rgb)) / var(--sep, 0))),
     linear-gradient(rgb(var(--island-film-rgb) / var(--film, 0)), rgb(var(--island-film-rgb) / var(--film, 0))),
     linear-gradient(rgb(var(--wash-rgb) / var(--chrome-glass-a, 0.2)), rgb(var(--wash-rgb) / var(--chrome-glass-a, 0.2))),
     var(--frost) var(--fx, 0px) var(--fy, 0px) / var(--fw, 100vw) var(--fh, 100vh) no-repeat,

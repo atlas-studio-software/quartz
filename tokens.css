@@ -172,6 +172,7 @@
   /* LOOK.md section 6: "A floating web page / content sheet" (the well, #views) */
   --island-float-sheet: 0 2px 4px rgba(0, 12, 16, 0.18), 0 24px 48px -12px rgba(0, 12, 16, 0.45), 0 60px 100px -40px rgba(0, 12, 16, 0.6);
   --island-film-rgb: 10 12 14;
+  --island-sep-rgb: 255 255 255;                      /* the separation layer (look-sync v2.3): white over a dark picture */
   --island-fill-1: rgba(255, 255, 255, 0.07);
   --island-fill-2: rgba(255, 255, 255, 0.12);
   --island-fill-press: rgba(255, 255, 255, 0.05);
@@ -287,6 +288,7 @@ html[data-theme="light"] {
      the island's --film layer is that colour here, never the dark film. Before the blurred copies an
      island shows the flat ground below (frost.js FALLBACK_RGB), lifted from it. */
   --island-film-rgb: 244 247 248;
+  --island-sep-rgb: 10 12 14;                         /* light: the separation shade #0A0C0E over a pale picture */
   --island-ground: #2c5258;
   --island-fill-1: rgba(0, 0, 0, 0.05);
   --island-fill-2: rgba(0, 0, 0, 0.08);

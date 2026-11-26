@@ -7,7 +7,9 @@
    colours (frost.js pre-blurs it twice and lines it up), under the same
    wash as the window around it. No tint film, no white sheen, no hairline
    edge; only the brightness check's neutral film where the picture behind
-   is too bright for white text (--film, 0 over dark areas). Soft shadows
+   is too bright for white text (--film, 0 over dark areas), and the
+   separation layer that lets an island stand out from the picture under it
+   (--sep, look-sync v2.3; 0 where the film already does). Soft shadows
    only. Loaded LAST: it restyles chrome.css's rows, it does not replace
    their behaviour.
 
@@ -43,8 +45,9 @@
 }
 
 /* ---------- the frosted island ---------- */
-/* The design's .frost: the hover sheen on top (0 at rest), the film, the
-   wash, the blurred picture. The island buttons (the workspace pill, the
+/* The design's .frost: the hover sheen on top (0 at rest), the separation
+   layer (look-sync v2.3: --sep of --sep-rgb, frost.js; 0 = none), the film,
+   the wash, the blurred picture. The island buttons (the workspace pill, the
    new-tab button) keep it under their own hover and press, and the
    address bar keeps it over chrome.css's #omnibox field (a --code-bg fill
    and a hairline, which an id selector would otherwise paint instead). */
@@ -55,6 +58,7 @@
 #tabsearch-btn.frost:hover, #tabsearch-btn.frost:active, #tabsearch-btn.frost.is-on {
   background:
     linear-gradient(rgb(var(--sheen-rgb) / var(--sheen, 0)), rgb(var(--sheen-rgb) / var(--sheen, 0))),
+    linear-gradient(rgb(var(--sep-rgb, var(--island-sep-rgb)) / var(--sep, 0)), rgb(var(--sep-rgb, var(--island-sep-rgb)) / var(--sep, 0))),
     linear-gradient(rgb(var(--island-film-rgb) / var(--film, 0)), rgb(var(--island-film-rgb) / var(--film, 0))),
     linear-gradient(rgb(var(--wash-rgb) / var(--chrome-glass-a, 0.2)), rgb(var(--wash-rgb) / var(--chrome-glass-a, 0.2))),
     var(--frost) var(--fx, 0px) var(--fy, 0px) / var(--fw, 100vw) var(--fh, 100vh) no-repeat,

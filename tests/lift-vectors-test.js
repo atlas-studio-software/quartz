@@ -9,6 +9,9 @@
 //   Light (LIGHT.md section 4b): every vector goes through Quartz's light path the same way (frost.js
 //   filmFromPixels(..., 'light') over brightcheck.js), plus the vendored liftAlpha in node and in the
 //   page, and with the check off (always 0). The dark film is never laid in light.
+//   Since look-sync v2.3 (separation) the film laid can be more than the v2.1 alpha: each vector's v2.1
+//   alpha is checked as the check alone (alphaFor, filmFor's base), the laid film and sep against
+//   panelLift(..., { separate: true }); tests/separation-vectors-test.js runs the v2.3 vectors.
 // One summary line: "lift-vectors: N passed, M failed".
 'use strict';
 const fs = require('fs');
@@ -51,6 +54,18 @@ function paint(samples, k) {
 }
 const whole = (s) => s.every((c) => c.every((v) => Number.isInteger(v) && v >= 0 && v <= 255));
 
+/* Since look-sync v2.3 the film Quartz LAYS is the check's with separation (panelLift's
+   { separate: true }: equal to the v2.1 alpha, or more, plus a sep layer). The v2.1 vector is the
+   check alone: alphaFor, and filmFor's `base`. The laid film is panelLift's separated answer at the
+   same Dim; a Dim panelLift does not take (outside .20-.90, e.g. 0) lays the check alone, sep 0. */
+const LSN = require(path.join(ROOT, 'looksync', 'look-sync.js'));
+function separated(v, theme) {
+  const inRange = v.dim >= LSN.RANGES.dim[0] && v.dim <= LSN.RANGES.dim[1];
+  if (!inRange) return { alpha: v.alpha, sep: 0 };
+  const p = LSN.panelLift({ glass: { [theme]: { dim: v.dim } } }, theme, v.samples, { separate: true });
+  return { alpha: p.alpha, sep: p.sep };
+}
+
 /* ---- dark: Quartz's dark path ---- */
 {
   const B = require(path.join(ROOT, 'brightcheck.js'));
@@ -59,14 +74,17 @@ const whole = (s) => s.every((c) => c.every((v) => Number.isInteger(v) && v >= 0
     const k = 10, bmp = paint(v.samples, k);
     const geo = { ox: 0, oy: 0, cw: bmp.w, ch: bmp.h }, rect = { x: 0, y: 0, w: bmp.w, h: bmp.h };
     const back = PF.samplesFromPixels(bmp, geo, rect);
-    const page = PF.filmFromPixels(bmp, geo, rect, v.dim, true);
+    const pageLift = PF.liftFromPixels(bmp, geo, rect, v.dim, true);
+    const page = pageLift.base, laid = pageLift.alpha;
     const node = B.alphaFor(v.samples, v.dim);
     const lift = B.filmFor(v.samples, v.dim, true);
     const off = PF.filmFromPixels(bmp, geo, rect, v.dim, false);
+    const want = separated(v, 'dark');
     const good = whole(v.samples) && JSON.stringify(back) === JSON.stringify(v.samples) &&
-      page === v.alpha && node === v.alpha && lift.alpha === v.alpha && lift.check === 'on' && off === 0;
+      page === v.alpha && node === v.alpha && lift.base === v.alpha && lift.check === 'on' && off === 0 &&
+      laid === want.alpha && lift.alpha === want.alpha && pageLift.sep === want.sep && lift.sep === want.sep && laid >= v.alpha;
     if (good) ok++; else bad++;
-    check(good, 'lift-v2 "' + v.name + '": ' + v.alpha, { page, node, lift: lift.alpha, off, samplesBack: JSON.stringify(back) === JSON.stringify(v.samples) });
+    check(good, 'lift-v2 "' + v.name + '": ' + v.alpha, { page, node, base: lift.base, laid, lift: lift.alpha, sep: lift.sep, want, off, samplesBack: JSON.stringify(back) === JSON.stringify(v.samples) });
   }
   console.log("lift-v2 (dark, Quartz's dark path): " + ok + ' passed, ' + bad + ' failed');
   const white = dark.vectors.find((v) => /white everywhere at the seed Dim/.test(v.name));
@@ -81,16 +99,20 @@ const whole = (s) => s.every((c) => c.every((v) => Number.isInteger(v) && v >= 0
   for (const v of light.vectors) {
     const k = 10, bmp = paint(v.samples, k);
     const geo = { ox: 0, oy: 0, cw: bmp.w, ch: bmp.h }, rect = { x: 0, y: 0, w: bmp.w, h: bmp.h };
-    const page = PF.filmFromPixels(bmp, geo, rect, v.dim, true, 'light');
+    const pageLift = PF.liftFromPixels(bmp, geo, rect, v.dim, true, 'light');
+    const page = pageLift.base, laid = pageLift.alpha;
     const lift = B.filmFor(v.samples, v.dim, true, 'light');
     const off = PF.filmFromPixels(bmp, geo, rect, v.dim, false, 'light');
     const a = LS.liftAlpha(v.samples, v.dim, 'light');
     const b = ctx.LookWash.liftAlpha(v.samples, v.dim, 'light');
     const p = LS.panelLift({ glass: { light: { dim: Math.max(0.2, v.dim) } } }, 'light', v.samples);
-    const good = whole(v.samples) && page === v.alpha && lift.alpha === v.alpha && lift.check === 'on' && off === 0 &&
-      lift.film.join() === '244,247,248' && a === v.alpha && b === v.alpha && p.film.join() === '244,247,248';
+    const want = separated(v, 'light');
+    const good = whole(v.samples) && page === v.alpha && lift.base === v.alpha && lift.check === 'on' && off === 0 &&
+      lift.film.join() === '244,247,248' && a === v.alpha && b === v.alpha && p.film.join() === '244,247,248' &&
+      laid === want.alpha && lift.alpha === want.alpha && pageLift.sep === want.sep && lift.sep === want.sep && laid >= v.alpha &&
+      lift.sepRgb.join() === '10,12,14';
     if (good) ok++; else bad++;
-    check(good, 'lift-light "' + v.name + '": ' + v.alpha, { page, lift: lift.alpha, off, node: a, wash: b });
+    check(good, 'lift-light "' + v.name + '": ' + v.alpha, { page, base: lift.base, laid, lift: lift.alpha, sep: lift.sep, want, off, node: a, wash: b });
   }
   console.log("lift-light (light, Quartz's light path): " + ok + ' passed, ' + bad + ' failed');
   const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');

@@ -49,6 +49,18 @@
    ground (tokens.css --island-ground) and is lifted from that colour (.60
    at the seed Dim), so dark ink never sits on an unlifted dark ground.
 
+   Separation (look-sync v2.3, both themes): the same answer (brightcheck.js
+   filmFor, which is panelLift(..., { separate: true })) also says how far
+   the island must move away from the picture under it to stand out over
+   dark and pale pictures too: the film may go on past the check's own
+   stop, and a separation layer `sep` of `sepRgb` (white in dark, #0A0C0E in
+   light) goes over it. Each panel gets --sep and --sep-rgb next to --film;
+   the CSS paints, bottom to top: the picture (blurred, dimmed), the film,
+   the separation layer, the hover sheen. It is worked out in place() with
+   the film, so it recomputes exactly when the check does and never per
+   frame at rest; it is a background layer of the panel itself (no layer
+   of its own, nothing animates). With the check off, sep is 0.
+
    Dim default (DIM_DEFAULT, 20%): see effectiveDim. Look Sync is
    untouched: this file never writes look.json or the shared glass; it only
    decides what Quartz paints.
@@ -84,6 +96,8 @@
   /* The flat ground a light island shows until the blurred copies exist (the
      design's flat tint, LIGHT.md section 4.2; tokens.css --island-ground). */
   var FALLBACK_RGB = [44, 82, 88];
+  // the separation layer's colour per theme (look-sync SEPARATE via brightcheck.js)
+  var SEP_RGB = BC && BC.SEP_RGB ? BC.SEP_RGB : { dark: [255, 255, 255], light: [10, 12, 14] };
   var LEGIBILITY_FLOOR = true;
   var DIM_DEFAULT = 0.20;
   var DIM_MIN = 0.20, DIM_MAX = 0.90;     // the Dim's range (Settings, Look Sync)
@@ -140,10 +154,14 @@
    * One panel's film (dark) or lift (light): brightcheck.js filmFor on its
    * samples. dim = the wash alpha (towards black, both themes); checkOn
    * false = glass.<theme>.dimAuto false; theme 'light' = the lift.
-   * -> { alpha, film, check, text }.
+   * -> { alpha, base, sep, sepRgb, separate, film, check, text }: alpha the
+   * film to lay (with separation), sep the separation layer over it.
    */
   function liftFromPixels(lum, geo, rect, dim, checkOn, theme) {
-    if (!LEGIBILITY_FLOOR || !BC) return { alpha: 0, film: FILM_RGB.slice(), check: 'off', text: 'Brightness check off: ' + CHECK_MISSING };
+    if (!LEGIBILITY_FLOOR || !BC) {
+      return { alpha: 0, base: 0, sep: 0, sepRgb: SEP_RGB[theme === 'light' ? 'light' : 'dark'].slice(), separate: 'off: ' + CHECK_MISSING,
+        film: FILM_RGB.slice(), check: 'off', text: 'Brightness check off: ' + CHECK_MISSING };
+    }
     return BC.filmFor(samplesFromPixels(lum, geo, rect) || [], dim, checkOn, theme);
   }
 
@@ -153,15 +171,18 @@
   }
 
   /**
-   * A light island before (or without) the blurred copies: the lift its
-   * flat ground (FALLBACK_RGB) needs under the Dim (.60 at .20).
+   * A light island before (or without) the blurred copies: brightcheck.js
+   * filmFor over its flat ground (FALLBACK_RGB) under the Dim (lift .60 at
+   * .20, no separation layer); fallbackLift is its alpha.
    */
-  function fallbackLift(dim, checkOn) {
-    if (!LEGIBILITY_FLOOR || !BC) return 0;
+  function fallbackFilm(dim, checkOn) {
+    if (!LEGIBILITY_FLOOR || !BC) return liftFromPixels(null, null, null, dim, checkOn, 'light');
     var samples = [];
     for (var i = 0; i < GRID.cols * GRID.rows; i++) samples.push(FALLBACK_RGB.slice());
-    return BC.filmFor(samples, dim, checkOn, 'light').alpha;
+    return BC.filmFor(samples, dim, checkOn, 'light');
   }
+
+  function fallbackLift(dim, checkOn) { return fallbackFilm(dim, checkOn).alpha; }
 
   /**
    * The Dim Quartz paints (Look Sync untouched). g = the glass in effect
@@ -187,7 +208,7 @@
     DIM_DEFAULT: DIM_DEFAULT, DIM_MIN: DIM_MIN, DIM_MAX: DIM_MAX, FALLBACK_RGB: FALLBACK_RGB,
     isBig: isBig, kindFor: kindFor, coverGeometry: coverGeometry, lumOf: lumOf,
     samplesFromPixels: samplesFromPixels, liftFromPixels: liftFromPixels, filmFromPixels: filmFromPixels,
-    fallbackLift: fallbackLift,
+    fallbackLift: fallbackLift, fallbackFilm: fallbackFilm, SEP_RGB: SEP_RGB,
     effectiveDim: effectiveDim,
     check: CHECK_MISSING ? 'off: ' + CHECK_MISSING : 'on',
   };
@@ -217,7 +238,7 @@
   var pictureBox = null;                         // guest: the picture's box, or null = cover on the page
   var guestDim = null;
   var selector = '.frost';                       // + what a page adds with watch()
-  var st = { state: 'waiting', reason: 'no picture yet', panels: 0, films: 0, source: '', mode: chromeMode ? 'chrome' : 'guest' };
+  var st = { state: 'waiting', reason: 'no picture yet', panels: 0, films: 0, seps: 0, source: '', mode: chromeMode ? 'chrome' : 'guest' };
 
   function urlOfBg(el) {
     if (!el) return '';
@@ -411,7 +432,8 @@
     var light = docEl.getAttribute('data-theme') === 'light';
     var checkOn = checkOnNow();
     var panels = document.querySelectorAll(selector);
-    var films = 0, count = 0;
+    var films = 0, seps = 0, count = 0;
+    var sepRgbNone = SEP_RGB[light ? 'light' : 'dark'].join(' ');
     for (var i = 0; i < panels.length; i++) {
       var f = panels[i];
       if (!f.offsetWidth && !f.offsetHeight) continue;
@@ -425,15 +447,21 @@
         if (f.style.getPropertyValue('--fy') !== fy) f.style.setProperty('--fy', fy);
       }
       var copy = copies[kind];
-      // the theme's own check only: the dark film in dark, the lift in light
-      var a = !checkOn ? 0
-        : copy && geo ? filmFromPixels(copy.lum, geo, { x: r.left, y: r.top, w: f.offsetWidth, h: f.offsetHeight }, dim, checkOn, light ? 'light' : 'dark')
-        : light ? fallbackLift(dim, checkOn) : 0;
+      // the theme's own check only: the dark film in dark, the lift in light, and with it the
+      // separation layer (sep of sepRgb over the film; 0 = none). Check off: neither.
+      var lift = !checkOn ? null
+        : copy && geo ? liftFromPixels(copy.lum, geo, { x: r.left, y: r.top, w: f.offsetWidth, h: f.offsetHeight }, dim, checkOn, light ? 'light' : 'dark')
+        : light ? fallbackFilm(dim, checkOn) : null;
+      var a = lift ? lift.alpha : 0;
+      var k = lift && lift.sep > 0 ? lift.sep : 0;
       if (a > 0) films++;
-      var s = a.toFixed(2);
+      if (k > 0) seps++;
+      var s = a.toFixed(2), ks = k.toFixed(2), krgb = lift && lift.sepRgb ? lift.sepRgb.join(' ') : sepRgbNone;
       if (f.style.getPropertyValue('--film') !== s) f.style.setProperty('--film', s);
+      if (f.style.getPropertyValue('--sep') !== ks) f.style.setProperty('--sep', ks);
+      if (f.style.getPropertyValue('--sep-rgb') !== krgb) f.style.setProperty('--sep-rgb', krgb);
     }
-    st.panels = count; st.films = films;
+    st.panels = count; st.films = films; st.seps = seps;
   }
 
   function queue() {
@@ -492,7 +520,7 @@
   if (CHECK_MISSING) console.warn('[frost] ' + CHECK_MISSING);
   pure.state = function () {
     var check = CHECK_MISSING ? pure.check : checkOnNow() ? 'on' : CHECK_OFF;
-    return { state: st.state, reason: st.reason, panels: st.panels, films: st.films, source: st.source, mode: st.mode, check: check };
+    return { state: st.state, reason: st.reason, panels: st.panels, films: st.films, seps: st.seps, source: st.source, mode: st.mode, check: check };
   };
   return pure;
 });

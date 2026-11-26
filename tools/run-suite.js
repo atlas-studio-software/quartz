@@ -144,6 +144,14 @@ const TESTS = [
   { name: 'brightcheck', file: 'brightcheck-harness.js' },
   // look-sync's shared v2.1 vectors: lift-v2 (dark) through Quartz's dark path; lift-light through its light path.
   { name: 'lift-vectors', file: 'tests/lift-vectors-test.js' },
+  // look-sync v2.3 separation: the 76 shared vectors through every vendored panelLift and Quartz's own path.
+  { name: 'separation-vectors', file: 'tests/separation-vectors-test.js' },
+  // The separation layer's place in the islands' CSS: picture, film, separation layer, hover sheen.
+  { name: 'separation-layers', file: 'tests/separation-layers-test.js' },
+  // Every island (chrome and Home guest, both themes) gets --sep / --sep-rgb with its film; recompute only with the check.
+  { name: 'separation-islands', file: 'tests/separation-islands-test.js' },
+  // The brightness check off (dimAuto false): no separation layer anywhere, no Settings row of its own.
+  { name: 'separation-off', file: 'tests/separation-off-test.js' },
   // The accent per theme (look-sync v2.2): light on the islands profile (189 = #083f49), dark as it was.
   { name: 'accent-light', file: 'tests/accent-light-test.js' },
   // The new tab's shortcut chips (app.js slice): a fresh profile does not show the Saved row twice.
