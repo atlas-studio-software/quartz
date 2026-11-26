@@ -22,5 +22,6 @@ quartz-vmp.json
 *.local.*
 .quartz-update/
 
-# look-shots and suite pictures (tools/look-shots.js --out)
+# look-shots and suite pictures (tools/look-shots.js --out): render PNGs are never committed
 suite-out/
+shots/
