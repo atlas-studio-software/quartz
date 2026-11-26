@@ -37,7 +37,8 @@
 // tray in the bottom-right corner, clear of every piece, and every piece where it was outside it.
 //
 // Pictures, off by default: HOME_CUSTOMIZE_SHOTS=<dir> (relative to the repo) also writes, at
-// 1366x768, home-customize-<theme>-1366x768-{outside,customize,corner-drag}.png there: the whole
+// 1366x768, home-customize-<theme>-1366x768-{outside,customize,search-bottom-left,corner-drag,
+// saved-under-tray}.png there (a passing note such as "No room there" cleared first): the whole
 // window, over the built-in picture assets/backgrounds/cloud-peaks.jpg, captured the way
 // tools/look-shots.js does it (whole viewport, no clip, the Home guest's pixels matched in it).
 // LOOK_SYNC_DIR is then an empty temp folder, so no desktop record from another app.
@@ -174,6 +175,8 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
     try {
       await guest.waitFor("(() => { const s = window.Frost && window.Frost.state(); return s && s.state === 'ok' ? s : null; })()", 15000).catch(() => null);
       await chrome.waitFor("(() => { const t = document.getElementById('settings-toast'); return !t || t.hidden; })()", 8000).catch(() => say(name + ': a toast is still up'));
+      // A passing note ("No room there", "Move cancelled") is cleared; a standing one (the fold) stays.
+      await guest.ev("typeof homeSay === 'function' && homeSay('', null), 1").catch(() => 0);
       await sleep(400);
       const rect = await chrome.ev('(() => { const r = getActiveTab().viewEl.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()');
       const g = pngDecode(await capture(guest));
@@ -419,6 +422,7 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
               say(L + ' search -> bottom-left corner: ' + (r.landed ? 'landed at ' + JSON.stringify(r.p.pieces.search) : 'refused') + ', tray ' + JSON.stringify(r.p.tray));
               check(clear || refused, L + ' search -> bottom-left corner: Search lands clear of the tray, or is refused and goes back',
                 { landed: r.landed, search: r.p.pieces.search, tray: r.p.tray, under: underTray(r.p, 'search'), note: r.p.note });
+              await shoot(chrome, guest, 'home-customize-' + theme + '-' + W + 'x' + H + '-search-bottom-left', W, H);
             }
             const back = await resetTo(chrome, guest, inside);
             if (!back.ok) check(false, L + ' ' + id + ' -> ' + name + ': the reset puts the Home back', movedFrom(inside, back.now || {}));
@@ -473,6 +477,7 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
         const uMoved = uBefore ? movedFrom(uBefore, pu.pieces) : ['did not settle'];
         check(uMoved.length === 0, LU + ': Customize: every piece keeps its place (within 2 px)', uMoved);
         check(overlaps(pu.pieces).length === 0, LU + ': Customize: no two pieces overlap', overlaps(pu.pieces));
+        await shoot(chrome, guest, 'home-customize-' + theme + '-' + W + 'x' + H + '-saved-under-tray', W, H);
         await setEditing(guest, false);
         await chrome.ev('Settings.resetHomeLayout(), 1');
         await sleep(600);
