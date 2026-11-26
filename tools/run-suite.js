@@ -281,8 +281,10 @@ const TESTS = [
   // motion, the tab strip's arrival and glide.
   { name: 'motion-e2e', file: 'motion-e2e.js', e2e: true },
   // Customize mode keeps the Home as it is outside it: every piece shown, at its place, none on
-  // another, each with its edit box, and the tray offering none of them.
-  { name: 'home-customize-e2e', file: 'home-customize-e2e.js', e2e: true },
+  // another, each with its edit box, and the tray offering none of them; at 1366x768 dark and light
+  // and 1536x864 dark. At 1366x768 a card and a wide piece dragged with real pointer input to every
+  // edge and corner and let go beyond the viewport land on the page inside the margins. ~4 min.
+  { name: 'home-customize-e2e', file: 'home-customize-e2e.js', e2e: true, timeout: 600 },
   // Watch end to end: a hidden reader against a local mock of every service (tests/watch-mock.js),
   // every failure mode on its own tile, the game pause, opens, search, keyboard, reduced motion, a
   // cache-first second boot and Forget. ~6 min (four Retry rounds 30 s apart, one 20 s timeout).
