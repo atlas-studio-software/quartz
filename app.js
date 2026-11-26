@@ -11985,6 +11985,8 @@ function wireViewEvents(tab) {
     dropPushMemo(tab);  // ...and it has none of the state the chrome pushed it
     tab.watchFrontSent = undefined;  // a new Watch document has not been told front or back yet
     tab.ready = true;
+    // An address typed while this guest was still being created (navigateActiveTab).
+    takePendingNav(tab);
     // The guest only exists from here: a restored mute is re-applied to it, and
     // the new-tab page gets the saved list it cannot read for itself.
     syncTabMutedFromView(tab);
@@ -12473,6 +12475,7 @@ function navigateActiveTab(input) {
   }
 
   tab.url = url;
+  tab.pendingNavUrl = null;  // this address replaces any that was waiting for the guest
 
   if (isViewUsable(tab)) {
     try {
@@ -12484,8 +12487,39 @@ function navigateActiveTab(input) {
     }
   }
 
-  // Not dom-ready yet: setting src is the only safe way to navigate.
+  // Not dom-ready yet: setting src is the only safe way to navigate. But a
+  // <webview> drops a src change made while its guest is still being created
+  // (after it was attached to the page, before the guest is: the guest loads
+  // the src it was built with). That is exactly where a search typed at launch
+  // lands, behind the strip's first tab. The address waits on the tab as well,
+  // and the first dom-ready loads it if the guest came up anywhere else.
+  tab.pendingNavUrl = url;
   tab.viewEl.setAttribute('src', url);
+}
+
+/** Two addresses the same once parsed (the guest reports them normalised). */
+function sameAddress(a, b) {
+  const norm = (u) => { try { return new URL(String(u)).href; } catch (err) { return String(u || ''); } };
+  return norm(a) === norm(b);
+}
+
+/**
+ * The first dom-ready after navigateActiveTab() had to go through src: when
+ * the guest is not on the address the user asked for (its creation took the
+ * old src), it goes there now. Once per typed address; one URL read.
+ */
+function takePendingNav(tab) {
+  const want = tab.pendingNavUrl;
+  if (!want) return;
+  tab.pendingNavUrl = null;
+  if (sameAddress(readCurrentUrl(tab), want)) return;
+  tab.url = want;
+  try {
+    const pending = tab.viewEl.loadURL(want);
+    if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+  } catch (err) {
+    try { tab.viewEl.setAttribute('src', want); } catch (err2) { /* the tab has gone */ }
+  }
 }
 
 function goBack() {
