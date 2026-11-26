@@ -167,6 +167,9 @@ const TESTS = [
   // The Home's Markets card sizes, S / M / L: the stored size's validation (absent = M, no migration), a save
   // then a fresh load, app.js's `newtab:markets` line, and the heights and lines per size read off newtab.css.
   { name: 'markets-size', file: 'tests/markets-size-test.js' },
+  // A 12-symbol Markets card at L (uncapped, 204 + 32 x 12) in a 1536x864 window: the head, the last line, the +
+  // and the foot, then Customize mode's x and S / M / L, each reached with the wheel, whole, uncovered, unclipped.
+  { name: 'markets-reach-e2e', file: 'markets-reach-e2e.js', e2e: true },
   // The default Home (homelayout.js): Clock, logo + Search, Markets; a customised Home keeps its choice; three columns down to 1024px.
   { name: 'homelayout', file: 'homelayout-harness.js' },
   // tools/css-lint.js: raw radii and type sizes off tokens.css's scale, the old --fg names, unused
