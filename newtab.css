@@ -574,8 +574,10 @@ html.home-measure .home { grid-template-rows: calc(100vh - 24px - 12px); }   /* 
   text-overflow: ellipsis;
 }
 
+/* Inside the box's own corner (the design's .ed-x), so a piece at the page's
+   12px gutter keeps its x on the page (homelayout.js MARGIN). */
 .home-box-x {
-  right: -11px;
+  right: 0;
   display: grid;
   place-items: center;
   width: 22px;
@@ -2405,8 +2407,10 @@ html.home-measure .home { grid-template-rows: calc(100vh - 24px - 12px); }   /* 
   margin-top: 0;                   /* the column's 16px gap (the design) */
 }
 /* No chips (a fresh profile: no visits yet, and the defaults are already on
-   the Saved row): the row takes no room, so it adds no gap to the column. */
-.home:not(.is-editing) .links:empty { display: none; }
+   the Saved row): the row takes no room, so it adds no gap to the column.
+   In Customize too: an empty row there would add the column's 16px gap and
+   move every piece under it (nothing to grab in it either). */
+.links:empty { display: none; }
 
 /* Chips are controls, not containers: they keep ordinary round corners
    so the bevel stays the signature of the slot and the dropdown. */

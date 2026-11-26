@@ -62,9 +62,9 @@ try {
   // 'list' is the stored list, untouched by this rule
   const list = chips(DEFAULTS, [], 'list', [{ label: 'Docs', url: 'https://docs.example.com' }]);
   ok(Array.isArray(list) && list.length === 1 && list[0] === 'Docs', "chipsSource 'list': the stored list as is", list);
-  // the CSS: an empty chips row takes no room outside Edit mode
+  // the CSS: an empty chips row takes no room, in Customize too (it would move the column under it)
   const css = fs.readFileSync(path.join(__dirname, '..', 'newtab.css'), 'utf8');
-  ok(/\.home:not\(\.is-editing\) \.links:empty \{ display: none; \}/.test(css), 'newtab.css: an empty chips row is not drawn (and adds no gap)');
+  ok(/^\.links:empty \{ display: none; \}/m.test(css), 'newtab.css: an empty chips row is not drawn (and adds no gap), in Customize too');
 } catch (e) {
   fail++;
   console.log('FAIL HARNESS ERROR ' + (e && e.stack || e));

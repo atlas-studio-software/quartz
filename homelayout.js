@@ -102,9 +102,13 @@
   ];
 
   /* The page's geometry rules, in CSS px.
-     MARGIN  how close to the page's edge a piece may sit: its edit box
-             hangs 6px outside it and the box's x another 11px, and both
-             must stay on the page too.
+     MARGIN  how close to the page's side and foot edges a piece may sit:
+             the default arrangement's own gutter (newtab.css .home's 12px
+             padding), so Customize never nudges a piece that was never
+             moved. Its edit box hangs 6px outside it and the box's x sits
+             inside the box's corner, so both stay on the page.
+     MARGIN_TOP  the same at the page's top edge, where the box's name tag
+             and x hang 11px above the box (17px above the piece).
      GAP     the least room between two pieces; the default arrangement's
              own tightest gap is 16, so it always passes.
      REACH   how far a piece may be nudged to find room. A DROP further
@@ -113,7 +117,8 @@
              would have to carry a piece further than that from where it
              belongs folds instead: a Home that no longer looks like the
              one you arranged is worse than the plain one. */
-  var MARGIN = 18;
+  var MARGIN = 12;
+  var MARGIN_TOP = 18;
   var GAP = 8;
   var REACH = 240;
   /* Anchor offsets are stored as whole px, within this. */
@@ -133,11 +138,14 @@
     return typeof name === 'string' && COLUMNS.indexOf(name) >= 0;
   }
 
-  /* The default Home (the look, 2026-11-24): Clock on the left, the Quartz
-     logo and the Search box in the centre, Markets on the right. Every other
-     piece starts switched off and is one switch away in Customize; a Home
-     someone has customised keeps exactly what they chose. */
-  var DEFAULT_VISIBLE = ['clock', 'logo', 'search', 'markets'];
+  /* The default Home is the approved design's: every piece on, in the
+     markup's order. It has to be: the page draws a never-customised Home
+     straight from its markup (newtab.js renderHome, "the markup is the
+     default arrangement") and the chrome feeds every piece of it (app.js
+     homeShown), so a default that switched pieces off showed them anyway,
+     and Customize, which lays out only the pieces that are on, then let the
+     "off" ones slide under the others. A Home someone has customised keeps
+     exactly what they chose. */
 
   /** No piece hidden: sanitize()'s starting point for a stored layout. */
   function empty() {
@@ -146,9 +154,7 @@
 
   /** The default layout, as a fresh object every time (callers may mutate). */
   function defaults() {
-    var out = empty();
-    PIECES.forEach(function (p) { if (DEFAULT_VISIBLE.indexOf(p.id) < 0) out.hidden.push(p.id); });
-    return out;
+    return empty();
   }
 
   /** One anchor, cleaned: { h, x, v, y } or null. */
@@ -361,15 +367,17 @@
   /** Does a piece of this size fit on the page at all? */
   function fitsPage(size, page, margin) {
     var m = margin == null ? MARGIN : margin;
-    return size.width <= page.width - 2 * m + 0.5 && size.height <= page.height - 2 * m + 0.5;
+    var mt = margin == null ? MARGIN_TOP : margin;
+    return size.width <= page.width - 2 * m + 0.5 && size.height <= page.height - mt - m + 0.5;
   }
 
   /** The rect moved the least it takes to sit inside the page's margin. */
   function clampRect(r, page, margin) {
     var m = margin == null ? MARGIN : margin;
+    var mt = margin == null ? MARGIN_TOP : margin;
     var left = Math.min(Math.max(r.left, m), page.width - m - r.width);
-    var top = Math.min(Math.max(r.top, m), page.height - m - r.height);
-    return rect(Math.max(left, m), Math.max(top, m), r.width, r.height);
+    var top = Math.min(Math.max(r.top, mt), page.height - m - r.height);
+    return rect(Math.max(left, m), Math.max(top, mt), r.width, r.height);
   }
 
   /** Do two rects come closer than `gap`? */
@@ -397,6 +405,7 @@
   function nearestFree(r, others, page, opts) {
     var o = opts || {};
     var m = o.margin == null ? MARGIN : o.margin;
+    var mt = o.margin == null ? MARGIN_TOP : o.margin;
     var g = o.gap == null ? GAP : o.gap;
     var reach = o.reach == null ? Infinity : o.reach;
     var w = r.width;
@@ -405,7 +414,7 @@
     var maxX = page.width - m - w;
     var maxY = page.height - m - h;
     var xs = [r.left, m, maxX];
-    var ys = [r.top, m, maxY];
+    var ys = [r.top, mt, maxY];
     others.forEach(function (b) {
       if (!b) return;
       xs.push(b.left - g - w, b.left + b.width + g);
@@ -418,7 +427,7 @@
       var dx = x - r.left;
       if (dx * dx >= bestD) continue;
       for (var j = 0; j < ys.length; j++) {
-        var y = Math.min(Math.max(ys[j], m), maxY);
+        var y = Math.min(Math.max(ys[j], mt), maxY);
         var dy = y - r.top;
         var d = dx * dx + dy * dy;
         if (d >= bestD) continue;
@@ -476,6 +485,7 @@
     VERSION: VERSION,
     COLUMNS: COLUMNS.slice(),
     MARGIN: MARGIN,
+    MARGIN_TOP: MARGIN_TOP,
     GAP: GAP,
     REACH: REACH,
     PIECES: PIECES.map(function (p) {
