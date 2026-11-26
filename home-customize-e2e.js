@@ -29,9 +29,23 @@
 //   - a drop the page refused leaves the piece where it was, and says so.
 // Then one more corner drop with no reset, and Done: the piece keeps the place it was dropped at.
 //
+// Pictures, off by default: HOME_CUSTOMIZE_SHOTS=<dir> (relative to the repo) also writes, at
+// 1366x768, home-customize-<theme>-1366x768-{outside,customize,corner-drag}.png there: the whole
+// window, over the built-in picture assets/backgrounds/cloud-peaks.jpg, captured the way
+// tools/look-shots.js does it (whole viewport, no clip, the Home guest's pixels matched in it).
+// LOOK_SYNC_DIR is then an empty temp folder, so no desktop record from another app.
+//
 // Summary line:  home-customize-e2e: N passed, M failed
 'use strict';
-const { run, Cdp, sleep } = require('./tests/e2e-kit');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { run, Cdp, sleep, APP } = require('./tests/e2e-kit');
+
+const SHOTS = process.env.HOME_CUSTOMIZE_SHOTS ? path.resolve(APP, process.env.HOME_CUSTOMIZE_SHOTS) : null;
+const SHOT_BG = 'cloud-peaks';
+const shotKit = SHOTS ? require('./tools/look-shots') : null;
+const lookDir = SHOTS ? fs.mkdtempSync(path.join(os.tmpdir(), 'quartz-home-customize-sync-')) : null;
 
 const PASSES = [
   { W: 1366, H: 768, themes: ['dark', 'light'], drags: true },
@@ -95,7 +109,9 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
   async function openAt(W, H) {
     let q = null, inner = null, ask = [W, H];
     for (let attempt = 0; attempt < 2; attempt++) {
-      q = await launch({ cdp: 9467, env: { QUARTZ_TEST_WINDOW_SIZE: ask[0] + 'x' + ask[1], QUARTZ_TEST_WINDOW_EXACT: '1' } });
+      const env = { QUARTZ_TEST_WINDOW_SIZE: ask[0] + 'x' + ask[1], QUARTZ_TEST_WINDOW_EXACT: '1' };
+      if (lookDir) env.LOOK_SYNC_DIR = lookDir;
+      q = await launch({ cdp: 9467, env });
       await q.chrome.waitFor('innerWidth === ' + W + ' && innerHeight === ' + H, 5000).catch(() => null);
       inner = await q.chrome.ev('[innerWidth, innerHeight]');
       if (inner[0] === W && inner[1] === H) break;
@@ -106,7 +122,42 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
     const chrome = q.chrome;
     if (!(await chrome.ev(ACTIVE_NT))) { await chrome.ev('createTab(newTabUrl()), 1'); await chrome.waitFor(ACTIVE_NT, 8000); }
     await chrome.ev('(() => { const keep = getActiveTab(); for (const t of tabs.slice()) if (t !== keep && !isKeptPhoneTab(t)) closeTab(t.id); return tabs.length; })()').catch(() => 0);
+    if (SHOTS) {
+      await chrome.ev("Settings.setBackground({ kind: 'builtin', id: " + JSON.stringify(SHOT_BG) + " }), 1");
+      const bg = await chrome.waitFor("(() => { const s = Backdrop.state(); return s.kind === 'builtin' && s.state === 'ok' && s.source && s.source.id === " + JSON.stringify(SHOT_BG) + " ? s : null; })()", 20000).catch((e) => ({ error: e.message }));
+      check(!bg.error, W + 'x' + H + ': pictures: the wallpaper is the built-in ' + SHOT_BG, bg.error || (bg.source && bg.source.fileName));
+      await chrome.ev('document.activeElement && document.activeElement.blur && document.activeElement.blur(), 1').catch(() => 0);
+    }
     return q;
+  }
+
+  /** The whole window to <SHOTS>/<name>.png, the Home guest's opaque pixels matched in it (tools/look-shots.js). */
+  async function shoot(chrome, guest, name, W, H) {
+    if (!SHOTS || W !== 1366) return;
+    fs.mkdirSync(SHOTS, { recursive: true });
+    const { pngDecode, regionDiff, spread, capture } = shotKit;
+    const file = path.join(SHOTS, name + '.png');
+    try {
+      await guest.waitFor("(() => { const s = window.Frost && window.Frost.state(); return s && s.state === 'ok' ? s : null; })()", 15000).catch(() => null);
+      await chrome.waitFor("(() => { const t = document.getElementById('settings-toast'); return !t || t.hidden; })()", 8000).catch(() => say(name + ': a toast is still up'));
+      await sleep(400);
+      const rect = await chrome.ev('(() => { const r = getActiveTab().viewEl.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()');
+      const g = pngDecode(await capture(guest));
+      let winBuf = null, m = null;
+      for (let tries = 0; tries < 4; tries++) {
+        if (tries) await sleep(500);
+        winBuf = await capture(chrome);
+        m = regionDiff(pngDecode(winBuf), g, rect);
+        if (m.diff <= 6) break;
+      }
+      fs.writeFileSync(file, winBuf);
+      const img = pngDecode(winBuf);
+      check(m.n >= 200 && m.diff <= 6, name + ': the window picture holds the Home guest\'s pixels', 'mean diff ' + m.diff.toFixed(1) + ' over ' + m.n + ' opaque guest pixels');
+      const sp = spread(img);
+      check(sp.sd >= 6 && img.w === W && img.h === H, name + ': saved ' + file + ' (' + img.w + 'x' + img.h + ', the wallpaper shows)', 'luminance mean ' + sp.mean.toFixed(1) + ', spread ' + sp.sd.toFixed(1));
+    } catch (e) {
+      check(false, name + ': saved ' + file, e.message);
+    }
   }
 
   /** The Home guest on screen, in `theme`. */
@@ -255,6 +306,7 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
       say(L + ': outside Customize: ' + JSON.stringify(before));
       check(Object.keys(before).length >= 4, L + ': the Home shows its pieces outside Customize', Object.keys(before));
       check(overlaps(before).length === 0, L + ': outside Customize no two pieces overlap', overlaps(before));
+      await shoot(chrome, guest, 'home-customize-' + theme + '-' + W + 'x' + H + '-outside', W, H);
 
       const on = await setEditing(guest, true);
       check(on === true, L + ': the pencil opens Customize mode', on);
@@ -281,6 +333,10 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
       check(unpressable.length === 0, L + ': Customize: every edit box\'s tag and x are the topmost thing at their centres (they can be pressed)', unpressable.map((k) => k + ' ' + JSON.stringify(p.boxes[k])));
       const offered = tray.filter((id) => before[id]);
       check(offered.length === 0, L + ': Customize: the "Add to Home" tray offers no piece that is already on the page', offered);
+
+      await shoot(chrome, guest, 'home-customize-' + theme + '-' + W + 'x' + H + '-customize', W, H);
+      // The pictures took a moment: the boxes are where they were.
+      if (SHOTS) { const p2 = await guest.ev(PROBE); check(movedFrom(inside, p2.pieces).length === 0, L + ': pictures: nothing moved while the Customize picture was taken', movedFrom(inside, p2.pieces)); }
 
       const off = await setEditing(guest, false);
       await sleep(800);
@@ -329,6 +385,7 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
         if (r) {
           const dropped = r.p.pieces;
           check(r.landed, L + ' ' + id + ': the kept corner drop moved the piece', { from: r.start, to: dropped[id] });
+          await shoot(chrome, guest, 'home-customize-' + theme + '-' + W + 'x' + H + '-corner-drag', W, H);
           const off2 = await setEditing(guest, false);
           await sleep(800);
           const done = await settle(guest, 300, 10) || await guest.ev(PIECES);
@@ -347,4 +404,5 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
     }
     await q.quit();
   }
+  if (lookDir) { try { fs.rmSync(lookDir, { recursive: true, force: true }); } catch (e) { /* the OS cleans temp */ } }
 });
