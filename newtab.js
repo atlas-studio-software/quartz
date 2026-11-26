@@ -5687,6 +5687,11 @@ function homeGlideFrom(el, seen) {
   const now = el.getBoundingClientRect();
   const dx = seen.left - now.left;
   const dy = seen.top - now.top;
+  // The edit boxes go where the piece IS, now, before the glide puts it
+  // back where it was seen: a refused drop otherwise left its box at the
+  // drop spot (off the page, over a neighbour) until the re-lay after the
+  // glide, and with reduced motion, which has no glide, for good.
+  if (homeEditing) placeHomeBoxes();
   if (reduce || (Math.abs(dx) < 1 && Math.abs(dy) < 1)) { el.style.transition = ''; return; }
   el.style.transform = 'translate(' + dx + 'px, ' + dy + 'px)';
   void el.offsetWidth;   // the start of the glide is this frame's box
