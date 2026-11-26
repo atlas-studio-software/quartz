@@ -162,6 +162,11 @@ async function guest(urlRe, notId) {
       document.querySelectorAll('webview').forEach(watch);
       new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.tagName === 'WEBVIEW') watch(n); }).observe(document.body, { childList: true, subtree: true });
       return 1; })()`);
+    // The chrome's scripts define their globals before init() runs (DOMContentLoaded), and init() is
+    // what wires the address bar's Enter; an Enter before that goes nowhere and init() then clears the
+    // bar. stripReady flips once init() has built the strip (openStrip, after wireChrome): from then
+    // on the bar is live. Before it the window is not even on screen, so no user can type there.
+    await chrome.waitFor("typeof stripReady === 'boolean' && stripReady === true && !!document.getElementById('omnibox')", 20000);
     const shot = async (name) => {
       // An offscreen window never gets a real blur, so the omnibox panel the
       // test opened stays up; and the test profile's Look Sync toast is not
