@@ -652,11 +652,14 @@ html.home-measure .home { grid-template-rows: calc(100vh - 24px - 12px); }   /* 
 
 .home-edit > * { pointer-events: auto; }
 
-/* A piece sits in the bottom-left corner: the tray opens to the right of
-   the button instead of over it (newtab.js placeHomeEditControl). */
-.home-edit.is-side {
-  flex-direction: row-reverse;
-  align-items: flex-end;
+/* A piece sits under the tray's corner: the tray opens in the bottom-right
+   corner instead; the note and the button keep theirs (newtab.js
+   placeHomeEditControl). Nothing above .home-edit transforms, so fixed
+   is the window's corner. */
+.home-edit.is-right .home-tray {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
 }
 
 .home-edit-btn {
