@@ -15,7 +15,10 @@
 //                     SWITCHES to it rather than loading it a second time.
 //   a new tab         an address typed and entered in the same turn a tab is made (its guest
 //                     still being created, where a <webview> drops a src change: a search typed
-//                     at launch lands there) still goes there, loaded once, in that tab.
+//                     at launch lands there) still goes there, loaded once, in that tab; an
+//                     address that redirects is loaded once and lands on its target, both when
+//                     that src change was dropped and when it went through (the tab's guest made,
+//                     its first page still loading): a one-time link is never spent twice.
 // The searches and the .test domain are not loaded and waited on (a real search engine on the
 // network, a name that never resolves): the check is the first URL the tab starts navigating to,
 // and the load is stopped right there.
@@ -24,10 +27,14 @@
 const { run, serve, html, KEYS, sleep } = require('./tests/e2e-kit');
 
 const CDP = Number(process.env.QUARTZ_E2E_CDP) || 9435; // a lane's own port when it has to share the machine
-const TITLES = { start: 'Start Page', typed: 'Typed Page', local: 'Localhost Page', full: 'Full Url Page', alpha: 'Alpha Field Guide', beta: 'Beta Notebook', gamma: 'Gamma Workbench', early: 'Early Page' };
+const TITLES = { start: 'Start Page', typed: 'Typed Page', local: 'Localhost Page', full: 'Full Url Page', alpha: 'Alpha Field Guide', beta: 'Beta Notebook', gamma: 'Gamma Workbench', early: 'Early Page', landed: 'Landed Page', slow: 'Slow Page' };
 
 run('omnibox-e2e', async ({ check, launch, say }) => {
   const srv = await serve((req, res, p) => {
+    // Two redirect sources (one per case), each counted by the kit, both landing on landed.html.
+    if (p === '/hopone' || p === '/hoptwo') { res.writeHead(302, { Location: '/landed.html' }); res.end(); return true; }
+    // A first page that takes its time, so a tab's guest is made and still loading when Enter lands.
+    if (p === '/slow.html') { setTimeout(() => { try { html(res, '<!doctype html><title>' + TITLES.slow + '</title><p>slow</p>'); } catch (e) { /* the tab left */ } }, 5000); return true; }
     const m = /^\/([a-z]+)\.html$/.exec(p);
     if (!m || !TITLES[m[1]]) return false;
     return html(res, `<!doctype html><title>${TITLES[m[1]]}</title><p>${m[1]}</p>`);
@@ -194,6 +201,34 @@ run('omnibox-e2e', async ({ check, launch, say }) => {
   check(f.id === made.id && f.title === TITLES.early && f.cur === earlyUrl, 'the address typed into the new tab loaded there', f);
   await sleep(600);   // a second load would have landed by now
   check(srv.hits('/early.html') === 1 && await tabCount() === n2 + 1, 'loaded once, in that one new tab', { loads: srv.hits('/early.html'), tabs: await tabCount(), n2 });
+
+  say('step: a new tab, typed into: an address that redirects');
+  // ---- the same, with an address that redirects -----------------------------------------------------
+  // (a) Enter in the same turn as the tab is made: the src change is dropped, the guest comes up on the
+  // new-tab page, and the address is loaded from there. Once.
+  const landedUrl = B + '/landed.html';
+  const madeA = await c.ev(`(() => { const t = createTab(newTabUrl()); activateTab(t.id);
+    const was = !!t.ready; const o = document.getElementById('omnibox'); o.focus(); o.value = ${JSON.stringify(B + '/hopone')};
+    o.dispatchEvent(new Event('input', { bubbles: true }));
+    o.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    return { id: t.id, readyAtEnter: was }; })()`);
+  f = await waitFront((x) => x.ready && x.title === TITLES.landed && x.cur === landedUrl, 10000);
+  await sleep(600);
+  check(madeA.readyAtEnter === false && f.id === madeA.id && f.cur === landedUrl && srv.hits('/hopone') === 1,
+    'a redirecting address entered as its tab is made: its source loaded once, the tab on the target', { made: madeA, front: f, sourceLoads: srv.hits('/hopone') });
+  // (b) Enter once the tab's guest exists but its first page (slow.html) is still loading: the src change
+  // goes through, the redirect lands, and nothing loads the typed address a second time.
+  const madeB = await c.ev(`(() => { const t = createTab(${JSON.stringify(B + '/slow.html')}); window.__slow = t; activateTab(t.id); return t.id; })()`);
+  const attached = await c.waitFor("(() => { const t = window.__slow; try { return !t.ready && !!t.viewEl.getWebContentsId(); } catch (e) { return false; } })()", 4000).catch(() => false);
+  const enteredB = await c.ev(`(() => { const t = window.__slow; const was = !!t.ready; const o = document.getElementById('omnibox'); o.focus(); o.value = ${JSON.stringify(B + '/hoptwo')};
+    o.dispatchEvent(new Event('input', { bubbles: true }));
+    o.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    return { readyAtEnter: was, front: getActiveTab() === t }; })()`);
+  check(attached === true && enteredB.readyAtEnter === false && enteredB.front, 'Enter reached a tab whose guest exists and whose first page is still loading', { attached, enteredB });
+  f = await waitFront((x) => x.ready && x.title === TITLES.landed && x.id === madeB, 10000);
+  await sleep(1500);   // a second load of the source would have landed by now
+  check(f.id === madeB && f.cur === landedUrl && srv.hits('/hoptwo') === 1,
+    'a redirecting address entered while the first page loads: its source loaded ONCE, the tab on the target', { front: f, sourceLoads: srv.hits('/hoptwo') });
 
   say('step: quit');
   check(await q.quit(), 'closing the window quit Quartz');
