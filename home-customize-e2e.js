@@ -12,7 +12,8 @@
 //   - no two pieces' rects overlap;
 //   - every piece shown has its own edit box (the name tag and the x drawn on top of it), and every
 //     box's tag and x are inside the page's viewport;
-//   - the "Add to Home" tray offers none of the pieces that are on the page.
+//   - the "Add to Home" tray offers none of the pieces that are on the page, and covers none of
+//     them: no piece's rect, name tag or x overlaps the tray's rect.
 // Done gives the same Home back.
 //
 // The drags (1366x768, both themes): a small card (Clock) and a wide piece (Search) are each dragged
@@ -26,8 +27,14 @@
 //   - no two pieces overlap;
 //   - every box's tag and x are inside the viewport, and the dropped piece's x and tag are the
 //     topmost thing at their centres (document.elementFromPoint), so they can be pressed;
-//   - a drop the page refused leaves the piece where it was, and says so.
+//   - a drop the page refused leaves the piece where it was, and says so;
+//   - the tray counts as taken: no piece's rect, name tag or x overlaps the tray's rect, and the
+//     topmost thing at the dropped piece's centre is that piece (or its box), never the tray. Search
+//     dropped in the bottom-left corner (the tray's own) lands clear of the tray or is refused.
 // Then one more corner drop with no reset, and Done: the piece keeps the place it was dropped at.
+// Then a saved layout with a piece under the tray (Settings.setHomeLayout from the chrome: Markets
+// in the bottom-left corner, Session moved up out of the bottom-right one): Customize opens with the
+// tray in the bottom-right corner, clear of every piece, and every piece where it was outside it.
 //
 // Pictures, off by default: HOME_CUSTOMIZE_SHOTS=<dir> (relative to the repo) also writes, at
 // 1366x768, home-customize-<theme>-1366x768-{outside,customize,corner-drag}.png there: the whole
@@ -54,6 +61,13 @@ const PASSES = [
 const DRAG_PIECES = ['clock', 'search'];
 const MARGIN = 12, MARGIN_TOP = 18;   // homelayout.js
 const PAST = 8;                        // how far past the page's edge a drop asks for
+/* A saved layout with a piece under the tray's usual corner: Markets in the bottom-left (60 px up
+   from the foot, so it is clear of the Done button's corner but under the tray above it), and
+   Session at the top right, so the bottom-right corner is free. homelayout.js has the format. */
+const UNDER_TRAY = { v: 2, hidden: [], place: [
+  { id: 'session', h: 'r', x: 12, v: 't', y: 24 },
+  { id: 'markets', h: 'l', x: 12, v: 'b', y: 60 },
+] };
 
 /** Every Home piece drawn on the page (not on the shelf), with its rect, in the Home guest. */
 const PIECES = "(() => { const out = {}; for (const el of document.querySelectorAll('.home [data-piece]')) {" +
@@ -70,8 +84,9 @@ const PROBE = "(() => { const R = (n) => { const r = n.getBoundingClientRect(); 
   " const boxes = {}; for (const b of document.querySelectorAll('.home-box')) { if (b.hidden || !b.getClientRects().length) continue;" +
   "   const t = b.querySelector('.home-box-tag'), x = b.querySelector('.home-box-x'); boxes[b.getAttribute('data-for')] = { box: R(b), tag: R(t), x: R(x), tagHit: hit(t), xHit: hit(x), bodyHit: body(b) }; }" +
   " const n = document.getElementById('home-note'), h = window.__home ? window.__home() : {};" +
+  " const tr = document.getElementById('home-tray'), tray = tr && !tr.hidden && tr.getClientRects().length ? R(tr) : null;" +
   " return { vw: innerWidth, vh: innerHeight, cw: document.documentElement.clientWidth, ch: document.documentElement.clientHeight, pieces: " + PIECES + "," +
-  "   boxes, note: n && !n.hidden ? n.textContent : '', free: !!h.free, folded: !!h.folded, waiting: h.waiting || 0, dragging: !!document.querySelector('.home-box.is-dragging') }; })()";
+  "   boxes, tray, note: n && !n.hidden ? n.textContent : '', free: !!h.free, folded: !!h.folded, waiting: h.waiting || 0, dragging: !!document.querySelector('.home-box.is-dragging') }; })()";
 
 /** Every pair of pieces whose rects share more than half a pixel each way. */
 function overlaps(P) {
@@ -97,6 +112,23 @@ function movedFrom(a, b) {
 const inView = (r, vw, vh) => !!r && r.x >= -0.5 && r.y >= -0.5 && r.x + r.w <= vw + 0.5 && r.y + r.h <= vh + 0.5;
 /** Does rect r keep the page's margins (1 px of rounding)? */
 const inMargins = (r, cw, ch) => !!r && r.x >= MARGIN - 1 && r.y >= MARGIN_TOP - 1 && r.x + r.w <= cw - MARGIN + 1 && r.y + r.h <= ch - MARGIN + 1;
+
+/** Do rects a and b share more than half a pixel each way? */
+const meets = (a, b) => !!a && !!b && Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0.5 &&
+  Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.5;
+
+/** Every piece rect, name tag and x (of piece `only`, or of all) that overlaps the open tray's rect. */
+function underTray(p, only) {
+  if (!p.tray) return [];
+  const out = [];
+  for (const id of Object.keys(p.pieces)) if ((!only || id === only) && meets(p.pieces[id], p.tray)) out.push(id + ' ' + JSON.stringify(p.pieces[id]));
+  for (const id of Object.keys(p.boxes)) {
+    if (only && id !== only) continue;
+    if (meets(p.boxes[id].tag, p.tray)) out.push(id + ' tag ' + JSON.stringify(p.boxes[id].tag));
+    if (meets(p.boxes[id].x, p.tray)) out.push(id + ' x ' + JSON.stringify(p.boxes[id].x));
+  }
+  return out;
+}
 
 /** The boxes whose tag or x is not inside the viewport. */
 function boxesOut(p) {
@@ -271,6 +303,17 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
     if (b && b.tagHit !== true) say(L2 + ': its name tag is under ' + b.tagHit + ' (its box takes the pointer: ' + b.bodyHit + ')');
     const noX = Object.keys(p.boxes).filter((k) => p.boxes[k].xHit !== true || !(p.boxes[k].tagHit === true || p.boxes[k].bodyHit));
     check(noX.length === 0, L2 + ': every box\'s x can be pressed and every piece can be grabbed', noX.map((k) => k + ' ' + JSON.stringify(p.boxes[k])));
+    check(!!p.tray, L2 + ': the "Add to Home" tray is open', p.tray);
+    const covering = underTray(p);
+    check(covering.length === 0, L2 + ': no piece\'s rect, name tag or x overlaps the tray', { tray: p.tray, covering });
+    if (r) {
+      const cx = Math.round(r.x + r.w / 2), cy = Math.round(r.y + r.h / 2);
+      const top = await guest.ev("(() => { const e = document.elementFromPoint(" + cx + ", " + cy + "); if (!e) return 'nothing';" +
+        " if (e.closest('#home-tray')) return 'the tray'; const b = e.closest('.home-box'); if (b) return b.getAttribute('data-for') === " + JSON.stringify(id) + " || 'the ' + b.getAttribute('data-for') + ' box';" +
+        " const pc = e.closest('[data-piece]'); if (pc) return pc.getAttribute('data-piece') === " + JSON.stringify(id) + " || 'the ' + pc.getAttribute('data-piece') + ' piece';" +
+        " const o = e.closest('[id]'); return e.tagName.toLowerCase() + (o ? ' in #' + o.id : ''); })()").catch((e) => 'threw ' + e.message);
+      check(top === true, L2 + ': the topmost thing at the piece\'s centre is the piece or its box, not the tray', { at: [cx, cy], top });
+    }
     // Where the drop asked for, pulled inside the margins: a drop that asked to move it and did not says why.
     const ask = { x: start.x + (to.x - from.x), y: start.y + (to.y - from.y) };
     const asked = { x: Math.min(Math.max(ask.x, MARGIN), p.cw - MARGIN - start.w), y: Math.min(Math.max(ask.y, MARGIN_TOP), p.ch - MARGIN - start.h) };
@@ -336,6 +379,9 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
       check(unpressable.length === 0, L + ': Customize: every edit box\'s tag and x are the topmost thing at their centres (they can be pressed)', unpressable.map((k) => k + ' ' + JSON.stringify(p.boxes[k])));
       const offered = tray.filter((id) => before[id]);
       check(offered.length === 0, L + ': Customize: the "Add to Home" tray offers no piece that is already on the page', offered);
+      check(!!p.tray, L + ': Customize: the "Add to Home" tray is open', p.tray);
+      const covered = underTray(p);
+      check(covered.length === 0, L + ': Customize: no piece\'s rect, name tag or x overlaps the tray', { tray: p.tray, covered });
 
       await shoot(chrome, guest, 'home-customize-' + theme + '-' + W + 'x' + H + '-customize', W, H);
       // The pictures took a moment: the boxes are where they were.
@@ -366,6 +412,14 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
           for (const [name, at] of targets) {
             const r = await dropTest(chrome, guest, L, id, name, at, null);
             if (r && r.landed) landedN++;
+            if (id === 'search' && name === 'bottom-left corner' && r) {
+              // The tray's own corner: Search lands clear of it (nudged within REACH) or is refused and goes back.
+              const refused = !r.landed && /No room/.test(r.p.note) && movedFrom({ search: r.start }, r.p.pieces).length === 0;
+              const clear = r.landed && !!r.p.tray && underTray(r.p, 'search').length === 0;
+              say(L + ' search -> bottom-left corner: ' + (r.landed ? 'landed at ' + JSON.stringify(r.p.pieces.search) : 'refused') + ', tray ' + JSON.stringify(r.p.tray));
+              check(clear || refused, L + ' search -> bottom-left corner: Search lands clear of the tray, or is refused and goes back',
+                { landed: r.landed, search: r.p.pieces.search, tray: r.p.tray, under: underTray(r.p, 'search'), note: r.p.note });
+            }
             const back = await resetTo(chrome, guest, inside);
             if (!back.ok) check(false, L + ' ' + id + ' -> ' + name + ': the reset puts the Home back', movedFrom(inside, back.now || {}));
           }
@@ -397,6 +451,28 @@ run('home-customize-e2e', async ({ check, launch, say }) => {
           check(off2 === true && mv.length === 0 && !!done[id], L + ' ' + id + ': Done keeps the place it was dropped at (every piece within 2 px)', mv);
           check(overlaps(done).length === 0, L + ': after Done no two pieces overlap', overlaps(done));
         }
+
+        // A saved layout with a piece under the tray's usual corner: the tray opens in the other one.
+        await setEditing(guest, false);
+        await chrome.ev('Settings.setHomeLayout(' + JSON.stringify(UNDER_TRAY) + '), 1');
+        const LU = L + ' saved layout with Markets under the tray';
+        const ut = await guest.waitFor("(() => { const h = window.__home && window.__home(); const m = h && h.rects && h.rects.markets;" +
+          " return h && h.free && !h.editing && h.page && m && m[0] <= 14 && m[1] + m[3] >= h.page.height - 62 ? m : null; })()", 8000).catch((e) => ({ error: e.message }));
+        check(Array.isArray(ut), LU + ': outside Customize, Markets is drawn in the bottom-left corner', ut);
+        const uBefore = await settle(guest, 300, 20);
+        say(LU + ': outside Customize: ' + JSON.stringify(uBefore));
+        const on3 = await setEditing(guest, true);
+        check(on3 === true, LU + ': the pencil opens Customize mode', on3);
+        await sleep(1200);
+        const pu = await guest.ev(PROBE);
+        say(LU + ': in Customize: tray ' + JSON.stringify(pu.tray) + '; pieces ' + JSON.stringify(pu.pieces) + (pu.note ? '; note "' + pu.note + '"' : ''));
+        check(!!pu.tray && pu.tray.x > pu.cw / 2 && pu.tray.y + pu.tray.h >= pu.ch - MARGIN - 40,
+          LU + ': Customize: the tray is in the bottom-right corner', { tray: pu.tray, page: [pu.cw, pu.ch] });
+        const uCovered = underTray(pu);
+        check(!!pu.tray && uCovered.length === 0, LU + ': Customize: no piece\'s rect, name tag or x overlaps the tray', { tray: pu.tray, uCovered });
+        const uMoved = uBefore ? movedFrom(uBefore, pu.pieces) : ['did not settle'];
+        check(uMoved.length === 0, LU + ': Customize: every piece keeps its place (within 2 px)', uMoved);
+        check(overlaps(pu.pieces).length === 0, LU + ': Customize: no two pieces overlap', overlaps(pu.pieces));
         await setEditing(guest, false);
         await chrome.ev('Settings.resetHomeLayout(), 1');
         await sleep(600);
