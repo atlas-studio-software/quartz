@@ -13,6 +13,9 @@
 //                     onto one previews its URL in the bar, Enter goes there; Escape puts back what
 //                     was typed and closes the lens; an open tab comes up as "Open tab" and Enter
 //                     SWITCHES to it rather than loading it a second time.
+//   a new tab         an address typed and entered in the same turn a tab is made (its guest
+//                     still being created, where a <webview> drops a src change: a search typed
+//                     at launch lands there) still goes there, loaded once, in that tab.
 // The searches and the .test domain are not loaded and waited on (a real search engine on the
 // network, a name that never resolves): the check is the first URL the tab starts navigating to,
 // and the load is stopped right there.
@@ -21,7 +24,7 @@
 const { run, serve, html, KEYS, sleep } = require('./tests/e2e-kit');
 
 const CDP = Number(process.env.QUARTZ_E2E_CDP) || 9435; // a lane's own port when it has to share the machine
-const TITLES = { start: 'Start Page', typed: 'Typed Page', local: 'Localhost Page', full: 'Full Url Page', alpha: 'Alpha Field Guide', beta: 'Beta Notebook', gamma: 'Gamma Workbench' };
+const TITLES = { start: 'Start Page', typed: 'Typed Page', local: 'Localhost Page', full: 'Full Url Page', alpha: 'Alpha Field Guide', beta: 'Beta Notebook', gamma: 'Gamma Workbench', early: 'Early Page' };
 
 run('omnibox-e2e', async ({ check, launch, say }) => {
   const srv = await serve((req, res, p) => {
@@ -174,6 +177,23 @@ run('omnibox-e2e', async ({ check, launch, say }) => {
   check(f.id === gId, 'Enter on it SWITCHES to that tab', { front: f.id, gamma: gId });
   check(await tabCount() === n1 && srv.hits('/gamma.html') === gammaHits, 'no new tab and no second load', { tabs: await tabCount(), n1, loads: srv.hits('/gamma.html') - gammaHits });
   check(await c.ev('window.__main.url') === B + '/alpha.html', 'the tab that was in front was left where it was', await c.ev('window.__main.url'));
+
+  say('step: a new tab, typed into before its guest exists');
+  // ---- an address entered in the same turn its tab is made -----------------------------------------
+  // createTab() attaches the <webview>, which starts creating its guest; Enter in the same evaluation
+  // navigates it before the guest exists. Electron drops that src change; navigateActiveTab() must not.
+  const earlyUrl = B + '/early.html';
+  const n2 = await tabCount();
+  const made = await c.ev(`(() => { const t = createTab(newTabUrl()); window.__early = t; activateTab(t.id);
+    const was = !!t.ready; const o = document.getElementById('omnibox'); o.focus(); o.value = ${JSON.stringify(earlyUrl)};
+    o.dispatchEvent(new Event('input', { bubbles: true }));
+    o.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    return { id: t.id, readyAtEnter: was }; })()`);
+  check(made && made.readyAtEnter === false, 'the Enter reached the new tab before its guest was ready', made);
+  f = await waitFront((x) => x.ready && x.title === TITLES.early && x.cur === earlyUrl, 10000);
+  check(f.id === made.id && f.title === TITLES.early && f.cur === earlyUrl, 'the address typed into the new tab loaded there', f);
+  await sleep(600);   // a second load would have landed by now
+  check(srv.hits('/early.html') === 1 && await tabCount() === n2 + 1, 'loaded once, in that one new tab', { loads: srv.hits('/early.html'), tabs: await tabCount(), n2 });
 
   say('step: quit');
   check(await q.quit(), 'closing the window quit Quartz');
