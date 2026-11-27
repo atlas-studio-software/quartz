@@ -22,7 +22,7 @@ If it's turned on again later, it blocks Quartz too, since Quartz itself isn't s
 **Code-signed:** `Quartz-Setup.exe` is signed, and Windows names its publisher as SignPath
 Foundation. Free code signing provided by SignPath.io, certificate by SignPath Foundation. If
 SmartScreen still warns, click **More info**, check that publisher, then **Run anyway**. See the
-[code signing policy](https://github.com/Owen-Silva/quartz#code-signing-policy).
+[code signing policy](https://github.com/atlas-studio-software/quartz#code-signing-policy).
 <!-- end -->
 
 **Updates:** Quartz checks this page's latest release and, when a newer one is out, offers
