@@ -205,7 +205,8 @@ try {
     ok(/\.home-box-size\[hidden\] \{ display: none; \}/.test(css), 'the control has its explicit [hidden] rule');
     const padBox = Number((js.match(/var HOME_BOX_PAD = (\d+);/) || [])[1]);
     const furn = css.match(/\.home-box-tag,\n\.home-box-x \{[^}]*top: (-?\d+)px;[^}]*height: (\d+)px;/);
-    const xr = css.match(/\.home-box-x \{[^}]*right: (-?\d+)px;[^}]*width: (\d+)px;/);
+    // right may be a bare 0 (customize-layout keeps the x inside the card's edge)
+    const xr = css.match(/\.home-box-x \{[^}]*right: (-?\d+)(?:px)?;[^}]*width: (\d+)px;/);
     const seg = css.match(/\.home-box-size \{[^}]*top: (\d+)px;[^}]*gap: (\d+)px;[^}]*height: (\d+)px;[^}]*padding: (\d+)px;[^}]*border: (\d+)px solid/);
     const segBtn = css.match(/\.home-box-size button \{[^}]*min-width: (\d+)px;/);
     ok(padBox === 6 && !!furn && !!xr && !!seg && !!segBtn, 'css / js: the edit box, its tag and x, and the control are readable',
