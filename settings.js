@@ -7115,9 +7115,9 @@
     if (stkState && stkState.error) field.appendChild(el('p', 'set-note set-stocks-error', stkState.error));
     keyAtRestNotes(field, stkState, 'set-stocks');
 
-    if (stkState && stkState.cacheCleanup && stkState.cacheCleanup.state === 'failed') {
-      field.appendChild(el('p', 'set-note set-stocks-cache', 'Finnhub’s old answers could not be cleared from the cache' +
-        (stkState.cacheCleanup.reason ? ' (' + stkState.cacheCleanup.reason + ')' : '') + '. Quartz tries again at the next start.'));
+    /* The sentence comes from main (stocks.js cleanupNote), its reason a fixed word: never a URL or the key. */
+    if (stkState && stkState.cacheCleanup && stkState.cacheCleanup.state === 'failed' && stkState.cacheCleanup.note) {
+      field.appendChild(el('p', 'set-note set-stocks-cache', String(stkState.cacheCleanup.note)));
     }
 
     field.appendChild(el('p', 'set-hint', stocksHint(stkState)));

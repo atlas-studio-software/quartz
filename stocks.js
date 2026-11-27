@@ -150,6 +150,26 @@ function restInit(key, signal) {
   return { cache: 'no-store', headers: { 'X-Finnhub-Token': String(key || '') }, signal };
 }
 
+/**
+ * Why the cache clean-up failed, as one of a few FIXED words: 'not available' (no
+ * session.clearData), 'timeout' or 'error'. Never the error's own message, which could name a URL
+ * (and a URL from an older build could hold the key); it is what Settings and quartz.log show.
+ */
+const CLEANUP_REASONS = Object.freeze({ unavailable: 'not available', timeout: 'timeout', error: 'error' });
+function cleanupReasonOf(err) {
+  try {
+    const said = String((err && err.name) || '') + ' ' + String((err && err.code) || '') + ' ' + String((err && err.message) || '');
+    return /\btime(d)?[\s_-]?out|ETIMEDOUT/i.test(said) ? CLEANUP_REASONS.timeout : CLEANUP_REASONS.error;
+  } catch (e) {
+    return CLEANUP_REASONS.error;
+  }
+}
+
+/** The Settings note for a failed clean-up (reviewed wording; the reason is a cleanupReasonOf word). */
+function cleanupNote(reason) {
+  return 'Finnhub’s old answers could not be cleared from the cache (' + reason + '). Quartz tries again at the next start.';
+}
+
 /* ------------------------------------------------------------------------ */
 /* Pure helpers — every one of these is what the harness exercises.          */
 /* ------------------------------------------------------------------------ */
@@ -1116,11 +1136,12 @@ function create(deps) {
   let cleanupReason = '';
   let cleanupRun = null;
 
-  /** { state: 'done' | 'pending' | 'failed', reason } for Settings. Never a URL, never the key. */
+  /** { state: 'done' | 'pending' | 'failed', reason, note } for Settings: reason is a fixed word
+      (cleanupReasonOf), note the sentence Settings shows. Never a URL, never the key. */
   function cacheCleanupState() {
-    if (store.finnhubCacheCleanup >= CACHE_CLEANUP_VERSION) return { state: 'done', reason: '' };
-    if (cleanupOutcome === 'failed' || cleanupOutcome === 'unavailable') return { state: 'failed', reason: cleanupReason };
-    return { state: 'pending', reason: '' };
+    if (store.finnhubCacheCleanup >= CACHE_CLEANUP_VERSION) return { state: 'done', reason: '', note: '' };
+    if (cleanupOutcome === 'failed' || cleanupOutcome === 'unavailable') return { state: 'failed', reason: cleanupReason, note: cleanupNote(cleanupReason) };
+    return { state: 'pending', reason: '', note: '' };
   }
 
   function defaultSession() {
@@ -1145,16 +1166,16 @@ function create(deps) {
       const sess = defaultSession();
       if (!sess || typeof sess.clearData !== 'function') {
         cleanupOutcome = 'unavailable';
-        cleanupReason = 'this build has no session.clearData';
-        cacheLog('finnhub cache clean-up not run: ' + cleanupReason + '; tried again at the next start');
+        cleanupReason = CLEANUP_REASONS.unavailable;
+        cacheLog('finnhub cache clean-up not run (' + cleanupReason + ': no session.clearData); tried again at the next start');
         return 'unavailable';
       }
       try {
         await sess.clearData({ dataTypes: CACHE_CLEANUP_OPTIONS.dataTypes.slice(), origins: CACHE_CLEANUP_OPTIONS.origins.slice() });
       } catch (err) {
         cleanupOutcome = 'failed';
-        cleanupReason = String((err && err.message) || err || 'unknown error').slice(0, 160);
-        cacheLog('finnhub cache clean-up failed: ' + cleanupReason + '; tried again at the next start');
+        cleanupReason = cleanupReasonOf(err);
+        cacheLog('finnhub cache clean-up failed (' + cleanupReason + '); tried again at the next start');
         return 'failed';
       }
       store.finnhubCacheCleanup = CACHE_CLEANUP_VERSION;
@@ -1290,6 +1311,9 @@ module.exports = {
   sparkOf,
   extendSeries,
   restInit,
+  cleanupReasonOf,
+  cleanupNote,
+  CLEANUP_REASONS,
   CACHE_CLEANUP_VERSION,
   CACHE_CLEANUP_OPTIONS,
   FINNHUB_ORIGIN,

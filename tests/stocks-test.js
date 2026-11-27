@@ -207,9 +207,11 @@ const candles = (rs) => rs.filter((r) => r.path === '/api/v1/stock/candle');
     const calls = [];
     const logs = [];
     let behave = 'ok';
+    // An error message that names a URL with a key in it: none of it may reach Settings or quartz.log.
+    const LEAKY = 'clear failed for https://finnhub.io/api/v1/quote?symbol=X&token=abc';
     const sess = { defaultSession: { clearData: (opts) => {
       calls.push(JSON.parse(JSON.stringify(opts)));
-      return behave === 'ok' ? Promise.resolve() : Promise.reject(new Error('disk cache busy'));
+      return behave === 'ok' ? Promise.resolve() : Promise.reject(new Error(LEAKY));
     } } };
     const app = { getPath: () => dir, whenReady: () => Promise.resolve(), on: () => {} };
     const mk = (extra) => stocksMod.create(Object.assign({
@@ -228,8 +230,12 @@ const candles = (rs) => rs.filter((r) => r.path === '/api/v1/stock/candle');
       check(calls.length === 1, 'clean-up: runs at startup (after whenReady), once', calls.length);
       check(!(readStore() || {}).finnhubCacheCleanup, 'clean-up: a failed clear is NOT marked done', readStore());
       const d1 = f1.describe().cacheCleanup || {};
-      check(d1.state === 'failed' && /disk cache busy/.test(d1.reason), 'clean-up: describe() says it failed, with the reason (for Settings)', d1);
-      check(logs.some((l) => /clean-up failed: disk cache busy; tried again at the next start/.test(l)), 'clean-up: the failure is a quartz.log line', logs);
+      check(d1.state === 'failed' && d1.reason === 'error', 'clean-up: describe() says it failed, with the fixed reason "error" (for Settings)', d1);
+      check(d1.note === 'Finnhub’s old answers could not be cleared from the cache (error). Quartz tries again at the next start.', 'clean-up: the Settings note is the reviewed sentence with the fixed reason', d1.note);
+      const failLines = logs.slice();
+      check(failLines.length === 1 && failLines[0] === 'finnhub cache clean-up failed (error); tried again at the next start', 'clean-up: the failure is one quartz.log line with the fixed reason', failLines);
+      const leaks = [d1.note, d1.reason, ...failLines].filter((t) => /token=|abc|https:\/\//.test(String(t)));
+      check(leaks.length === 0, 'clean-up: neither the Settings note nor the log line holds token=, abc or https:// (the error named a URL with a key)', leaks);
       f1.stop();
 
       // The next start: it succeeds and is marked.
@@ -284,11 +290,29 @@ const candles = (rs) => rs.filter((r) => r.path === '/api/v1/stock/candle');
       const bare = mk({ session: { defaultSession: {} } });
       await flush();
       check((bare.describe().cacheCleanup || {}).state === 'failed' && !(readStore() || {}).finnhubCacheCleanup, 'clean-up: without session.clearData it says so and is not marked', bare.describe().cacheCleanup);
-      check(logs.some((l) => /not run: this build has no session\.clearData/.test(l)), 'clean-up: that is a quartz.log line too', logs);
+      check((bare.describe().cacheCleanup || {}).reason === 'not available', 'clean-up: its fixed reason is "not available"', bare.describe().cacheCleanup);
+      check(logs.some((l) => l === 'finnhub cache clean-up not run (not available: no session.clearData); tried again at the next start'), 'clean-up: that is a quartz.log line too', logs);
       bare.stop();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  /* The reason is one of three fixed words, whatever the error says, and never throws. */
+  {
+    const R = stocksMod.cleanupReasonOf;
+    const timeoutErr = new Error('x'); timeoutErr.name = 'TimeoutError';
+    const codeErr = new Error('connect'); codeErr.code = 'ETIMEDOUT';
+    const evil = { get name() { throw new Error('boom'); } };
+    const cases = [[new Error('https://finnhub.io/api/v1/quote?symbol=X&token=abc'), 'error'], [new Error('operation timed out'), 'timeout'],
+      [timeoutErr, 'timeout'], [codeErr, 'timeout'], [undefined, 'error'], ['plain string', 'error'], [evil, 'error']];
+    for (const [e, want] of cases) {
+      let got, threw = null;
+      try { got = R(e); } catch (err) { threw = err; }
+      check(!threw && got === want, 'cleanupReasonOf gives ' + want, { got, threw: threw && threw.message });
+    }
+    check(Object.values(stocksMod.CLEANUP_REASONS).join('|') === 'not available|timeout|error', 'the fixed reasons are not available, timeout, error', stocksMod.CLEANUP_REASONS);
+    check(Object.values(stocksMod.CLEANUP_REASONS).every((r) => !/token=|https:\/\//.test(stocksMod.cleanupNote(r))), 'no note built from a fixed reason holds token= or https://');
   }
 
   /* ---- 4. the sources ---- */
@@ -311,6 +335,8 @@ const candles = (rs) => rs.filter((r) => r.path === '/api/v1/stock/candle');
   const TERMS = "Finnhub's free plan is for personal, non-business use. Your key and the data are under Finnhub's terms (finnhub.io).";
   check(setSrc.includes('"' + TERMS + '"'), 'Settings carries the Finnhub terms hint word for word');
   check(/'set-hint set-stocks-terms',\s*\n\s*"Finnhub's free plan/.test(setSrc), 'the terms hint is a set-hint line in the Finnhub key field');
+  check(/'set-note set-stocks-cache', String\(stkState\.cacheCleanup\.note\)\)/.test(setSrc) && !/cacheCleanup\.reason/.test(setSrc),
+    'Settings shows main\'s note as it is and adds no reason of its own');
   check(!/only this PC|local only/i.test(setSrc), 'settings.js never says "only this PC" or "local only"');
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').replace(/\r\n/g, '\n').replace(/\n\s+/g, ' ');
   check(readme.includes("Finnhub (live stock prices; it gets the ticker symbols and your key, and sees your IP address; Finnhub's terms say it may keep these requests in its logs)"),
