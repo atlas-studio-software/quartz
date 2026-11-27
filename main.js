@@ -2857,6 +2857,11 @@ let clientHintsFixed = false;
 let WatchPreview = null;
 try { WatchPreview = require('./watch/preview'); } catch (err) { WatchPreview = null; }
 
+/* The results page's pictures from Brave's image proxy skip Chromium's HTTP disk cache: one
+   request header, added inside the client-hint fix's listener below (imgcache.js says why it is
+   a request header and not onHeadersReceived, which the ad blocker owns). */
+const ImgCache = require('./imgcache');
+
 /*
  * The other half of the Chrome-only User-Agent (see chromeOnlyUserAgent()).
  *
@@ -2891,6 +2896,7 @@ function installClientHintFix(sess) {
   try {
     sess.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'] }, (details, callback) => {
       const requestHeaders = (details && details.requestHeaders) || {};
+      let sendHeaders = requestHeaders;
       try {
         for (const key of Object.keys(requestHeaders)) {
           const lower = key.toLowerCase();
@@ -2917,11 +2923,13 @@ function installClientHintFix(sess) {
         }
         const embedRef = WatchPreview ? WatchPreview.embedReferer(details) : '';
         if (embedRef) requestHeaders.Referer = embedRef;
+        // Only a results-page picture from imgs.search.brave.com changes; never throws.
+        sendHeaders = ImgCache.noStoreHeaders(details, requestHeaders, isBundledPageUrl);
       } catch (err) {
         console.error('[ua] client-hint rewrite skipped for', (details && details.url) || '?', '-', (err && err.message) || err);
         return callback({ requestHeaders: (details && details.requestHeaders) || {} });
       }
-      callback({ requestHeaders });
+      callback({ requestHeaders: sendHeaders });
     });
     clientHintsFixed = true;
   } catch (err) {

@@ -4,7 +4,7 @@
 // Files page. It never sees the key. It asks over ONE console line and is answered by
 // executeJavaScript, the same pattern stocks.js uses for the Markets tile:
 //
-//   in    quartz-search:query {"q":"lunar eclipse","kind":"web"|"news"|"videos","offset":0,"seq":1}
+//   in    quartz-search:query {"q":"lunar eclipse","kind":"web"|"news"|"videos"|"images","offset":0,"seq":1}
 //   out   window.__applySearch(answer)
 //
 //   answer, ok:   { seq, q, kind, offset, ok: true, results: [...], more, altered, cached, webUrl, rich? }
@@ -41,6 +41,15 @@
 //   §3(b)(v)  no getting round rate limits: one request per MIN_GAP_MS from this process
 //             (the free plan allows 1 per second), queued, never retried on a loop.
 //
+// IMAGES. Brave's image search is not paginated (no offset; up to 200 per request). So one request
+// asks for IMAGE_FETCH images and the page's pages are slices of IMAGE_PAGE from that one answer,
+// held in the same transient cache: Next costs no search while the answer is in memory. Safe search
+// there is 'strict' (the endpoint knows only strict and off; web search's fixed 'moderate' keeps
+// explicit pictures out, and strict is the image endpoint's way to do that). A thumbnail is used only
+// when it is Brave's own image proxy (IMAGE_PROXY_HOST): the page never loads a picture from the
+// site it came from, and an image whose thumbnail is anywhere else is dropped. The same rule holds
+// for every picture on every tab (imageHref): favicons, news / video / infobox thumbnails.
+//
 // TESTS: create({ apiBase }) points it at a mock server. main.js passes QUARTZ_BRAVE_API only to
 // a --test-profile instance, so a live Quartz always talks to Brave itself.
 'use strict';
@@ -50,7 +59,7 @@ const path = require('path');
 const SecretStore = require('./secret-store');
 
 const API_BASE = 'https://api.search.brave.com/res/v1';
-const ENDPOINTS = { web: '/web/search', news: '/news/search', videos: '/videos/search' };
+const ENDPOINTS = { web: '/web/search', news: '/news/search', videos: '/videos/search', images: '/images/search' };
 const KINDS = Object.keys(ENDPOINTS);
 const LINE_PREFIX = 'quartz-search:query ';
 const PAGE_FILE = 'search.html';
@@ -64,6 +73,11 @@ const MIN_GAP_MS = 1100;       // free plan: 1 request per second; a little air 
 const TIMEOUT_MS = 10000;
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_MAX = 30;
+const IMAGE_FETCH = 100;       // images per request (Brave: 1..200, not paginated)
+const IMAGE_PAGE = 40;         // images per page of the results page
+const IMAGE_MAX_OFFSET = Math.ceil(IMAGE_FETCH / IMAGE_PAGE) - 1;
+const IMAGE_PROXY_HOST = 'imgs.search.brave.com';
+const SAFESEARCH = { web: 'moderate', news: 'moderate', videos: 'moderate', images: 'strict' };
 
 /* ---------------------------------------------------------------- pure helpers */
 
@@ -86,7 +100,8 @@ function cleanKey(raw) {
 function webSearchUrl(q, kind) {
   const base = kind === 'news' ? 'https://search.brave.com/news?q='
     : kind === 'videos' ? 'https://search.brave.com/videos?q='
-      : 'https://search.brave.com/search?q=';
+      : kind === 'images' ? 'https://search.brave.com/images?q='
+        : 'https://search.brave.com/search?q=';
   return base + encodeURIComponent(String(q == null ? '' : q));
 }
 
@@ -106,7 +121,7 @@ function parseGuestLine(line) {
   if (!kind) return null;
   let offset = Number(msg.offset == null ? 0 : msg.offset);
   if (!Number.isInteger(offset) || offset < 0) return null;
-  offset = Math.min(offset, MAX_OFFSET);
+  offset = Math.min(offset, kind === 'images' ? IMAGE_MAX_OFFSET : MAX_OFFSET);
   const seq = Number.isFinite(Number(msg.seq)) ? Number(msg.seq) : 0;
   return { q, kind, offset, seq };
 }
@@ -120,11 +135,18 @@ function webHref(value) {
   } catch { return ''; }
 }
 
-/** Images (favicons, thumbnails) must be https. The page's CSP also allows file:, but only for
- *  its own Brave logo (assets/brave/); a result never gets a file: or any other image URL. */
+/** Every picture a result carries (favicons, thumbnails, on every tab) is Brave's own image
+ *  proxy over https, or ''. Any other host, http:, a port, credentials or a non-URL is dropped,
+ *  so the page never fetches a picture from the site a result is about. search.html's CSP
+ *  (img-src https://imgs.search.brave.com file:) says the same; its file: is only for the
+ *  page's own Brave logo (assets/brave/), and a result never gets a file: URL. */
 function imageHref(value) {
-  const href = webHref(value);
-  return href.indexOf('https:') === 0 ? href : '';
+  if (typeof value !== 'string' || !value) return '';
+  try {
+    const u = new URL(value);
+    if (u.protocol !== 'https:' || u.host !== IMAGE_PROXY_HOST || u.username || u.password) return '';
+    return u.href;
+  } catch { return ''; }
 }
 
 function str(value, max) {
@@ -135,6 +157,48 @@ function str(value, max) {
 
 function hostOf(href) {
   try { return new URL(href).hostname.replace(/^www\./, ''); } catch { return ''; }
+}
+
+/** A thumbnail from Brave's own image proxy, or '' (the same rule as imageHref). */
+function proxyThumb(value) {
+  return imageHref(value);
+}
+
+function dim(n) {
+  const v = Number(n);
+  return Number.isInteger(v) && v > 0 && v < 100000 ? v : null;
+}
+
+/**
+ * One image result -> { title, url, host, thumb, width, height, favicon }, or null. url is the
+ * page the image is on (what a click opens); thumb is Brave's proxied thumbnail and the only
+ * picture the page loads. width/height (the thumbnail's, else the original's) shape the tile.
+ */
+function shapeImage(r) {
+  if (!r || typeof r !== 'object') return null;
+  const url = webHref(r.url);
+  const t = r.thumbnail && typeof r.thumbnail === 'object' ? r.thumbnail : {};
+  const thumb = proxyThumb(t.src);
+  if (!url || !thumb) return null;
+  const meta = r.meta_url && typeof r.meta_url === 'object' ? r.meta_url : {};
+  const p = r.properties && typeof r.properties === 'object' ? r.properties : {};
+  const w = dim(t.width) || dim(p.width), h = dim(t.height) || dim(p.height);
+  return {
+    title: str(r.title, 300) || hostOf(url),
+    url,
+    host: str(r.source, 120).replace(/^www\./, '') || str(meta.hostname, 120).replace(/^www\./, '') || hostOf(url),
+    thumb,
+    width: w && h ? w : null,
+    height: w && h ? h : null,
+    favicon: proxyThumb(meta.favicon),
+  };
+}
+
+/** One page of a whole image answer: IMAGE_PAGE images from offset, and whether more follow. */
+function imagePage(full, offset) {
+  const all = Array.isArray(full && full.results) ? full.results : [];
+  const from = offset * IMAGE_PAGE;
+  return Object.assign({}, full, { results: all.slice(from, from + IMAGE_PAGE), more: from + IMAGE_PAGE < all.length, total: all.length });
 }
 
 /**
@@ -264,7 +328,7 @@ function shapeInfobox(block) {
     category: str(ib.category, 120),
     description: str(ib.description, 600),
     longDesc: str(ib.long_desc, 2400),
-    thumb: imageHref(ib.thumbnail && (ib.thumbnail.src || ib.thumbnail.original)),
+    thumb: imageHref(ib.thumbnail && ib.thumbnail.src),   // thumbnail.src only: original is the site's own copy
     website: webHref(ib.website_url),
     attributes,
     profiles,
@@ -399,7 +463,7 @@ function shapeAnswer(kind, json) {
   const results = [];
   const rawToShaped = new Map();
   for (let i = 0; i < list.length; i++) {
-    const shaped = kind === 'web' ? shapeWebResult(list[i]) : shapeResult(kind, list[i]);
+    const shaped = kind === 'web' ? shapeWebResult(list[i]) : kind === 'images' ? shapeImage(list[i]) : shapeResult(kind, list[i]);
     if (shaped) { rawToShaped.set(i, results.length); results.push(shaped); }
   }
   const query = json.query && typeof json.query === 'object' ? json.query : {};
@@ -473,13 +537,25 @@ function inTime(sec) {
  * own words from its ErrorResponse ({ type: 'ErrorResponse', error: { status, code, detail, meta } }),
  * quoted so the page says what Brave said, not a guess.
  */
-function classifyStatus(status, json, headers, keyMask) {
+function classifyStatus(status, json, headers, keyMask, kind) {
   const err = json && typeof json === 'object' && json.error && typeof json.error === 'object' ? json.error : {};
   const code = str(err.code, 80);
   const said = str(err.detail, 300);
   const meta = err.meta && typeof err.meta === 'object' ? err.meta : {};
   const brave = 'Brave answered ' + status + (code ? ' ' + code : '') + (said ? ': ' + said : '') + (/[.!?]$/.test(said) ? '' : '.');
   const tokenProblem = status === 401 || status === 403 || /TOKEN|SUBSCRIPTION|AUTH/i.test(code);
+  // Image search refused for a reason that is not the key itself (a plan without it): Brave's
+  // code names the plan or the resource, or it is a 403 that is not about the token.
+  const planWords = /PLAN|NOT_ALLOWED|NOT_AVAILABLE|NOT_INCLUDED|RESOURCE|OPTION|ENDPOINT|PERMISSION|FORBIDDEN/i;
+  if (kind === 'images' && status !== 401 && (planWords.test(code) || (status === 403 && !/TOKEN/i.test(code)))) {
+    return {
+      state: 'plan',
+      title: 'Your Brave plan does not include image search',
+      detail: brave + ' Brave refused image search for the key in Settings > Search' + (keyMask ? ' (' + keyMask + ')' : '') +
+        '. The other tabs can still work with it. To get images, pick a plan that includes Image Search in your Brave API dashboard, or use the plain image search below.',
+      retry: false, settings: true,
+    };
+  }
 
   if (tokenProblem) {
     return {
@@ -701,7 +777,10 @@ function create(deps) {
   }
 
   async function fetchAnswer(req, count) {
-    const params = new URLSearchParams({ q: req.q, count: String(count || COUNT), offset: String(req.offset), safesearch: 'moderate' });
+    // Images: one unpaginated request for IMAGE_FETCH (see IMAGES above); the others page by offset.
+    const params = req.kind === 'images'
+      ? new URLSearchParams({ q: req.q, count: String(count || IMAGE_FETCH), safesearch: SAFESEARCH.images })
+      : new URLSearchParams({ q: req.q, count: String(count || COUNT), offset: String(req.offset), safesearch: SAFESEARCH[req.kind] || 'moderate' });
     const url = apiBase + ENDPOINTS[req.kind] + '?' + params.toString();
     if (!fetchImpl) return fail(req, classifyNetworkError(new Error('no fetch in this build')));
     let res;
@@ -726,7 +805,7 @@ function create(deps) {
     try { text = await res.text(); } catch (err) { return fail(req, classifyNetworkError(err)); }
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { json = null; }
-    if (res.status !== 200) return fail(req, classifyStatus(res.status, json, res.headers, maskKey(key)));
+    if (res.status !== 200) return fail(req, classifyStatus(res.status, json, res.headers, maskKey(key), req.kind));
     const shaped = shapeAnswer(req.kind, json);
     if (!shaped) {
       return fail(req, {
@@ -739,7 +818,14 @@ function create(deps) {
     return Object.assign({ seq: req.seq, q: req.q, kind: req.kind, offset: req.offset, ok: true, cached: false, webUrl: webSearchUrl(req.q, req.kind) }, shaped);
   }
 
-  function cacheKey(req) { return req.kind + '\n' + req.offset + '\n' + req.q; }
+  // Images: one answer serves every page (offset 0 is the fetch), so the offset is not in the key.
+  function cacheKey(req) { return req.kind + '\n' + (req.kind === 'images' ? 0 : req.offset) + '\n' + req.q; }
+
+  /** An image answer as the page asked for it: its page of the whole answer. */
+  function forPage(req, answer) {
+    if (req.kind !== 'images' || !answer || !answer.ok) return answer;
+    return Object.assign(imagePage(answer, req.offset), { offset: req.offset });
+  }
 
   function prune() {
     const t = now();
@@ -769,20 +855,24 @@ function create(deps) {
     const ck = cacheKey(req);
     const hit = cache.get(ck);
     if (hit && now() - hit.at <= CACHE_TTL_MS) {
-      return Object.assign({}, hit.answer, { seq: req.seq, cached: true });
+      return Object.assign({}, forPage(req, hit.answer), { seq: req.seq, cached: true });
     }
     if (inFlight.has(ck)) {
       const shared = await inFlight.get(ck);
-      return Object.assign({}, shared, { seq: req.seq });
+      return Object.assign({}, forPage(req, shared), { seq: req.seq });
     }
-    const p = fetchAnswer(req).catch((err) => fail(req, classifyNetworkError(err)));
+    const fetchReq = req.kind === 'images' ? Object.assign({}, req, { offset: 0 }) : req;
+    const p = fetchAnswer(fetchReq).catch((err) => fail(fetchReq, classifyNetworkError(err)));
     inFlight.set(ck, p);
     let answer;
     try { answer = await p; } finally { inFlight.delete(ck); }
     remember(answer);
     if (answer.ok) { cache.set(ck, { at: now(), answer }); prune(); }
     if (!answer.ok) log('search failed:', answer.state);   // the state only: never the key, never the query
-    return answer;
+    const shown = Object.assign({}, forPage(req, answer), { seq: req.seq });
+    // A later page of a fresh image answer still spent no search of its own: the one fetch did.
+    if (req.kind === 'images' && req.offset > 0 && shown.ok) shown.cached = true;
+    return shown.ok ? shown : Object.assign({}, answer, { seq: req.seq, offset: req.offset });
   }
 
   /** Settings' "Check key": one real one-result search, bypassing the cache. Spends one search. */
@@ -874,6 +964,8 @@ module.exports = {
   webSearchUrl,
   parseGuestLine,
   shapeResult,
+  shapeImage,
+  imagePage,
   shapeAnswer,
   shapeLayout,
   monthUsage,
@@ -887,4 +979,9 @@ module.exports = {
   CACHE_TTL_MS,
   CACHE_MAX,
   COUNT,
+  IMAGE_FETCH,
+  IMAGE_PAGE,
+  IMAGE_MAX_OFFSET,
+  IMAGE_PROXY_HOST,
+  SAFESEARCH,
 };

@@ -30,7 +30,49 @@ eq('cleanKey refuses control', B.cleanKey('BSA\u0007key'), '');
 eq('line ok', B.parseGuestLine('quartz-search:query {"q":" lunar  eclipse ","kind":"news","offset":2,"seq":4}'), { q: 'lunar eclipse', kind: 'news', offset: 2, seq: 4 });
 eq('line default kind', B.parseGuestLine('quartz-search:query {"q":"x"}'), { q: 'x', kind: 'web', offset: 0, seq: 0 });
 eq('line offset capped at 9', B.parseGuestLine('quartz-search:query {"q":"x","offset":40}').offset, 9);
-eq('line bad kind', B.parseGuestLine('quartz-search:query {"q":"x","kind":"images"}'), null);
+eq('line bad kind', B.parseGuestLine('quartz-search:query {"q":"x","kind":"maps"}'), null);
+eq('line images kind', B.parseGuestLine('quartz-search:query {"q":"x","kind":"images","offset":1}'), { q: 'x', kind: 'images', offset: 1, seq: 0 });
+eq('line images offset capped at the last slice', B.parseGuestLine('quartz-search:query {"q":"x","kind":"images","offset":9}').offset, B.IMAGE_MAX_OFFSET);
+eq('images: 100 per request, 40 per page, pages 0..2', [B.IMAGE_FETCH, B.IMAGE_PAGE, B.IMAGE_MAX_OFFSET], [100, 40, 2]);
+eq('images safe search strict; the others moderate as before', [B.SAFESEARCH.images, B.SAFESEARCH.web, B.SAFESEARCH.news, B.SAFESEARCH.videos], ['strict', 'moderate', 'moderate', 'moderate']);
+eq('images search url', B.webSearchUrl('a b', 'images'), 'https://search.brave.com/images?q=a%20b');
+{
+  const sh = B.shapeAnswer('images', F.images('quartz', 3));
+  eq('images: three good kept, three bad dropped', sh.results.map((r) => r.title), ['Quartz crystal 0', 'Quartz crystal 1', 'Quartz crystal 2']);
+  eq('image shape: page, host, proxied thumb, size', sh.results[0], { title: 'Quartz crystal 0', url: 'https://minerals.example/crystal-0', host: 'minerals.example', thumb: 'https://imgs.search.brave.com/img/thumb0.jpg', width: 500, height: 300, favicon: 'https://imgs.search.brave.com/fav/minerals.png' });
+  ok('image shape: the original image URL is never handed to the page', !JSON.stringify(sh).includes('/full/'));
+  eq('image: a thumbnail off the proxy drops the image', B.shapeImage({ url: 'https://a.example/', thumbnail: { src: 'https://a.example/t.jpg' } }), null);
+  eq('image: http thumbnail on the proxy host drops it too', B.shapeImage({ url: 'https://a.example/', thumbnail: { src: 'http://imgs.search.brave.com/t.jpg' } }), null);
+  eq('image: a look-alike host is not the proxy', B.shapeImage({ url: 'https://a.example/', thumbnail: { src: 'https://imgs.search.brave.com.evil.example/t.jpg' } }), null);
+  const nosize = B.shapeImage({ url: 'https://a.example/', thumbnail: { src: 'https://imgs.search.brave.com/t.jpg', width: 0 } });
+  eq('image: no usable size -> null width/height, title falls back to the host', [nosize.width, nosize.height, nosize.title, nosize.host], [null, null, 'a.example', 'a.example']);
+  eq('images: no results array is not Brave\'s shape', B.shapeAnswer('images', { type: 'images' }), null);
+  // Only Brave's proxy: other hosts, http:, a port, credentials, properties.url and thumbnail.original are never used.
+  const one = (over) => B.shapeImage(Object.assign({ url: 'https://a.example/p' }, over));
+  eq('image: thumbnail.original is no fallback when src is missing', one({ thumbnail: { original: 'https://imgs.search.brave.com/o.jpg' } }), null);
+  eq('image: properties.url (the full picture) is never the thumb', one({ thumbnail: {}, properties: { url: 'https://imgs.search.brave.com/full.jpg' } }), null);
+  eq('image: a port on the proxy host is not the proxy', one({ thumbnail: { src: 'https://imgs.search.brave.com:8443/t.jpg' } }), null);
+  eq('image: credentials on the proxy host drop it', one({ thumbnail: { src: 'https://u:p@imgs.search.brave.com/t.jpg' } }), null);
+  eq('image: a sub-domain of the proxy is not the proxy', one({ thumbnail: { src: 'https://x.imgs.search.brave.com/t.jpg' } }), null);
+  eq('image: search.brave.com itself is not the proxy', one({ thumbnail: { src: 'https://search.brave.com/t.jpg' } }), null);
+  eq('image: a data: thumbnail drops it', one({ thumbnail: { src: 'data:image/png;base64,AAAA' } }), null);
+  eq('image: a file: thumbnail drops it', one({ thumbnail: { src: 'file:///tmp/x.png' } }), null);
+  const both = one({ thumbnail: { src: 'https://imgs.search.brave.com/s.jpg', original: 'https://a.example/o.jpg' }, properties: { url: 'https://a.example/full.jpg' }, meta_url: { favicon: 'https://a.example/favicon.ico' } });
+  eq('image: src kept; the off-proxy favicon becomes empty', [both.thumb, both.favicon], ['https://imgs.search.brave.com/s.jpg', '']);
+  ok('image: neither original nor properties.url reaches the page', !JSON.stringify(both).includes('a.example/o.jpg') && !JSON.stringify(both).includes('full.jpg'));
+  const page = B.imagePage({ ok: true, results: Array.from({ length: 100 }, (_, i) => i) }, 2);
+  eq('imagePage: the last slice of 100 is 80..99, no more', [page.results[0], page.results.length, page.more, page.total], [80, 20, false, 100]);
+  eq('imagePage: first slice has more', [B.imagePage({ results: Array.from({ length: 41 }, (_, i) => i) }, 0).more, B.imagePage({ results: Array.from({ length: 40 }, (_, i) => i) }, 0).more], [true, false]);
+}
+{
+  const plan = B.classifyStatus(403, F.error(403, 'OPTION_NOT_IN_PLAN', 'Image search is not available on this plan.'), {}, '••••9876', 'images');
+  eq('images 403 plan code -> plan state', [plan.state, plan.retry, plan.settings], ['plan', false, true]);
+  ok('plan detail quotes Brave and says what to do', /Brave answered 403 OPTION_NOT_IN_PLAN: Image search is not available on this plan\./.test(plan.detail) && /includes Image Search/.test(plan.detail), plan.detail);
+  eq('images 403 without a code -> plan', B.classifyStatus(403, null, {}, '', 'images').state, 'plan');
+  eq('images 422 token invalid is still the key', B.classifyStatus(422, F.ERRORS.badKey(), {}, '', 'images').state, 'bad-key');
+  eq('images 401 is still the key', B.classifyStatus(401, null, {}, '', 'images').state, 'bad-key');
+  eq('web 403 is still the key (unchanged)', B.classifyStatus(403, null, {}, '', 'web').state, 'bad-key');
+}
 eq('line empty q', B.parseGuestLine('quartz-search:query {"q":"   "}'), null);
 eq('line long q', B.parseGuestLine('quartz-search:query ' + JSON.stringify({ q: 'a'.repeat(401) })), null);
 eq('line negative offset', B.parseGuestLine('quartz-search:query {"q":"x","offset":-1}'), null);
@@ -82,6 +124,37 @@ ok('rich: no javascript: url anywhere', !JSON.stringify(rich).includes('javascri
 const insecure = F.richWeb('x');
 insecure.infobox.results[0].thumbnail = { src: 'http://insecure.example/i.png' };
 eq('rich: http infobox image dropped', B.shapeAnswer('web', insecure).rich.infobox.thumb, '');
+{
+  // Every tab: a picture anywhere but Brave's proxy is dropped, and there is no thumbnail.original fallback.
+  const ib = F.richWeb('x');
+  ib.infobox.results[0].thumbnail = { original: 'https://imgs.search.brave.com/orig.jpg' };
+  eq('rich: infobox thumbnail.original is no fallback', B.shapeAnswer('web', ib).rich.infobox.thumb, '');
+  const ib2 = F.richWeb('x');
+  ib2.infobox.results[0].thumbnail = { src: 'https://upload.wikimedia.example/c.png', original: 'https://imgs.search.brave.com/orig.jpg' };
+  eq('rich: infobox thumbnail off the proxy dropped (original not tried)', B.shapeAnswer('web', ib2).rich.infobox.thumb, '');
+  const web = F.web('x', 2);
+  web.web.results[0].meta_url.favicon = 'https://example0.com/favicon.ico';
+  web.web.results[1].thumbnail = { src: 'https://cdn.example/t.jpg' };
+  const ws = B.shapeAnswer('web', web);
+  eq('web: an off-proxy favicon is dropped', ws.results[0].favicon, '');
+  ok('web: an off-proxy thumbnail is dropped', !ws.results[1].thumb, JSON.stringify(ws.results[1]));
+  const vid = F.videos('x');
+  ok('videos: every thumb is the proxy, never the original', B.shapeAnswer('videos', vid).results.every((r) => r.thumb.indexOf('https://imgs.search.brave.com/') === 0) && !JSON.stringify(B.shapeAnswer('videos', vid)).includes('ytimg'));
+  vid.results[0].thumbnail = { original: 'https://i.ytimg.com/vi/x/hq.jpg' };
+  eq('videos: no src -> no thumb (original is no fallback)', B.shapeAnswer('videos', vid).results[0].thumb, '');
+}
+{
+  // search.html's CSP: images from Brave's proxy and the page's own file: logo, nothing else.
+  const html = fs.readFileSync(path.join(__dirname, 'search.html'), 'utf8');
+  const metas = html.match(/<meta http-equiv="Content-Security-Policy" content="[^"]*">/g) || [];
+  eq('csp: one CSP meta, exactly this policy', metas, ['<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src file:; style-src file:; img-src https://imgs.search.brave.com file:; base-uri \'none\'; form-action \'none\'">']);
+  const imgSrc = ((metas[0] || '').match(/img-src ([^;"]*)/) || [])[1];
+  eq('csp: img-src is exactly the proxy and file:', imgSrc, 'https://imgs.search.brave.com file:');
+  const logos = (html.match(/<img [^>]*src="([^"]*)"/g) || []).map((t) => t.match(/src="([^"]*)"/)[1]);
+  ok('csp: the page\'s own images are only the Brave logos in assets/brave/ (what file: is for)', logos.length > 0 && logos.every((u) => /^assets\/brave\/[\w-]+\.svg$/.test(u)), JSON.stringify(logos));
+  const pageJs = ['search.js', 'search-answer.js', 'newtab-theme.js', 'search.css'].map((f) => fs.readFileSync(path.join(__dirname, f), 'utf8')).join('\n');
+  ok('csp: the page makes no data: or blob: image (so neither is allowed)', !/data:image|createObjectURL|blob:/.test(pageJs));
+}
 const noTitle = F.richWeb('x');
 noTitle.infobox.results[0].title = '';
 ok('rich: an infobox with no title is not drawn', !('infobox' in B.shapeAnswer('web', noTitle).rich));
@@ -148,6 +221,10 @@ function fakeFetch(url, opts) {
   const q = u.searchParams.get('q');
   if (u.pathname.endsWith('/news/search')) return respond(200, F.news(q), F.rateHeaders(1990));
   if (u.pathname.endsWith('/videos/search')) return respond(200, F.videos(q), F.rateHeaders(1990));
+  if (u.pathname.endsWith('/images/search')) {
+    if (mode === 'imgplan') return respond(403, F.error(403, 'OPTION_NOT_IN_PLAN', 'Image search is not available on this plan.'));
+    return respond(200, F.images(q), F.rateHeaders(1980));
+  }
   return respond(200, F.web(q, 3), F.rateHeaders(1987));
 }
 const mod = B.create({
@@ -242,6 +319,31 @@ const mod = B.create({
 
     // the key never reached a log line
     ok('no log line carries a key', !logs.some((l) => /BSA/.test(l)), JSON.stringify(logs));
+
+    // images: ONE request (count 100, safesearch strict, no offset); pages 1 and 2 are slices of it
+    mod.setKey('BSAsecretKey9876');
+    mode = 'ok';
+    clock += 5000;
+    let i0 = calls.length;
+    a = await mod.search({ q: 'agate', kind: 'images', offset: 0, seq: 40 });
+    const iu = new URL(calls[calls.length - 1].url);
+    eq('images: one request to /images/search', [calls.length - i0, iu.pathname], [1, '/res/v1/images/search']);
+    eq('images: count 100, strict, no offset', [iu.searchParams.get('count'), iu.searchParams.get('safesearch'), iu.searchParams.has('offset')], ['100', 'strict', false]);
+    eq('images page 0: 40 of 100, more, fresh', [a.ok, a.kind, a.offset, a.results.length, a.more, a.cached, a.results[0].title], [true, 'images', 0, 40, true, false, 'Quartz crystal 0']);
+    a = await mod.search({ q: 'agate', kind: 'images', offset: 1, seq: 41 });
+    eq('images page 1: no request, the next 40, from memory', [calls.length - i0, a.offset, a.results.length, a.results[0].title, a.more, a.cached, a.seq], [1, 1, 40, 'Quartz crystal 40', true, true, 41]);
+    a = await mod.search({ q: 'agate', kind: 'images', offset: 2, seq: 42 });
+    eq('images page 2: the last 20, no more', [calls.length - i0, a.results.length, a.more], [1, 20, false]);
+    clock += 5000;
+    i0 = calls.length;
+    a = await mod.search({ q: 'onyx', kind: 'images', offset: 1, seq: 43 });
+    const iu2 = new URL(calls[calls.length - 1].url);
+    eq('images: a later page asked first still fetches once, without offset, and shows its slice', [calls.length - i0, iu2.searchParams.has('offset'), a.offset, a.results[0].title, a.cached], [1, false, 1, 'Quartz crystal 40', true]);
+    clock += 5000;
+    mode = 'imgplan';
+    a = await mod.search({ q: 'jade', kind: 'images', offset: 0, seq: 44 });
+    eq('images on a plan without them: the plan state', [a.ok, a.state, a.kind, a.seq, a.webUrl], [false, 'plan', 'images', 44, 'https://search.brave.com/images?q=jade']);
+    mode = 'ok';
 
     // guest gate: only OUR search.html is heard; the answer goes back on __applySearch
     mod.setKey('BSAsecretKey9876');

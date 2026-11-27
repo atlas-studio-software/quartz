@@ -67,6 +67,10 @@ const TESTS = [
   { name: 'autopause', file: 'autopause-harness.js' },
   { name: 'autopause-link', file: 'autopause-harness.js', args: ['--link'] },
   { name: 'bravesearch', file: 'bravesearch-harness.js' },
+  // The results page's pictures from Brave's image proxy skip the HTTP disk cache (imgcache.js, composed into main.js's one onBeforeSendHeaders).
+  { name: 'imgcache', file: 'imgcache-harness.js' },
+  // An omnibox Enter before the tab strip exists waits for it (app.js navigateActiveTab; the bravesearch-e2e CI flake).
+  { name: 'omnibox-early', file: 'tests/omnibox-early-test.js' },
   { name: 'claudeanswer', file: 'claudeanswer-harness.js' },
   { name: 'secret-store', file: 'secret-store-harness.js' },
   // Claude "Skip permission prompts": off on a new profile, the one-time migration that keeps an older
@@ -270,6 +274,12 @@ const TESTS = [
   // to a Google favicon host anywhere.
   { name: 'pagefavicons-e2e', file: 'pagefavicons-e2e.js', e2e: true },
   { name: 'bravesearch-e2e', file: 'bravesearch-e2e.js', e2e: true },
+  // The results page's Brave proxy pictures are asked for again on a second load and are not in the profile's
+  // Cache_Data after a graceful quit, while a plain page's picture on the same host is (the control).
+  { name: 'imgcache-e2e', file: 'imgcache-e2e.js', e2e: true },
+  // Quartz's own results page against a mock Brave API and a mock Anthropic API: web, news, video,
+  // Images and the AI answer. Run with no --cert here, so its pictures fail fast and Brave is never asked.
+  { name: 'search-page-e2e', file: 'search-page-e2e.js', e2e: true },
   { name: 'claudeanswer-e2e', file: 'claudeanswer-e2e.js', e2e: true },
   { name: 'toprow-e2e', file: 'toprow-e2e.js', e2e: true },
   // The daily paths (tests/e2e-kit.js): session restore across restarts, tab sleep and wake,
