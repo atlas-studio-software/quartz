@@ -12108,6 +12108,8 @@ function wireViewEvents(tab) {
     dropPushMemo(tab);  // ...and it has none of the state the chrome pushed it
     tab.watchFrontSent = undefined;  // a new Watch document has not been told front or back yet
     tab.ready = true;
+    // An address typed while this guest was still being created (navigateActiveTab).
+    takePendingNav(tab);
     // The guest only exists from here: a restored mute is re-applied to it, and
     // the new-tab page gets the saved list it cannot read for itself.
     syncTabMutedFromView(tab);
@@ -12603,6 +12605,8 @@ function navigateActiveTab(input) {
   }
 
   tab.url = url;
+  tab.pendingNavUrl = null;  // this address replaces any that was waiting for the guest
+  tab.pendingNavFrom = null;
 
   if (isViewUsable(tab)) {
     try {
@@ -12614,8 +12618,47 @@ function navigateActiveTab(input) {
     }
   }
 
-  // Not dom-ready yet: setting src is the only safe way to navigate.
+  // Not dom-ready yet: setting src is the only safe way to navigate. But a
+  // <webview> drops a src change made while its guest is still being created
+  // (after it was attached to the page, before the guest is: the guest loads
+  // the src it was built with). That is exactly where a search typed at launch
+  // lands, behind the strip's first tab. The address waits on the tab as well,
+  // with the src the guest was built with: the first dom-ready loads it only if
+  // the guest came up on that one, i.e. the change really was dropped.
+  const builtWith = tab.viewEl.getAttribute('src') || '';
+  try { tab.pendingNavFrom = builtWith ? new URL(builtWith, window.location.href).href : ''; } catch (err) { tab.pendingNavFrom = builtWith; }
+  tab.pendingNavUrl = url;
   tab.viewEl.setAttribute('src', url);
+}
+
+/** Two addresses the same once parsed (the guest reports them normalised). */
+function sameAddress(a, b) {
+  const norm = (u) => { try { return new URL(String(u)).href; } catch (err) { return String(u || ''); } };
+  return norm(a) === norm(b);
+}
+
+/**
+ * The first dom-ready after navigateActiveTab() had to go through src: when
+ * the guest is still on the address it was built with (its creation took the
+ * old src and dropped the change), it goes to the typed one now. Anywhere else
+ * means the typed navigation happened, redirects and all, and a second load
+ * could spend a one-time link: nothing more is done. Once per typed address;
+ * one URL read.
+ */
+function takePendingNav(tab) {
+  const want = tab.pendingNavUrl;
+  const from = tab.pendingNavFrom;
+  if (!want) return;
+  tab.pendingNavUrl = null;
+  tab.pendingNavFrom = null;
+  if (!from || !sameAddress(readCurrentUrl(tab), from)) return;
+  tab.url = want;
+  try {
+    const pending = tab.viewEl.loadURL(want);
+    if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+  } catch (err) {
+    try { tab.viewEl.setAttribute('src', want); } catch (err2) { /* the tab has gone */ }
+  }
 }
 
 function goBack() {

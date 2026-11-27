@@ -145,6 +145,28 @@ async function guest(urlRe, notId) {
     const ct = await waitTarget((x) => x.type === 'page' && /index\.html/.test(String(x.url)), 30000);
     chrome = await new Cdp(ct.webSocketDebuggerUrl).open();
     await chrome.waitFor('!!(window.Settings && window.Keywords && window.api && window.api.braveSearch && typeof getActiveTab === "function")', 20000);
+    // What the tabs go through from here, for a timeout to print: the chrome's navigation calls and
+    // every guest's load events, with ms since this was installed. It only watches; nothing changes.
+    await chrome.ev(`(() => { const t0 = performance.now(), log = window.__navTrace = [];
+      const say = (what, o) => { if (log.length < 120) log.push(Math.round(performance.now() - t0) + ' ' + what + ' ' + JSON.stringify(o || {}).slice(0, 220)); };
+      say('installed', { stripReady: typeof stripReady === 'boolean' ? stripReady : '?', tabs: tabs.length });
+      for (const name of ['navigateActiveTab', 'createTab', 'activateTab', 'takePendingNav', 'wakeTab', 'closeTab']) {
+        const fn = window[name]; if (typeof fn !== 'function') continue;
+        window[name] = function (...a) { say(name, { arg: typeof a[0] === 'object' && a[0] ? { id: a[0].id, pend: a[0].pendingNavUrl, from: a[0].pendingNavFrom } : a[0],
+          active: activeTabId, ready: (getActiveTab() || {}).ready }); return fn.apply(this, a); };
+      }
+      const watch = (v) => { if (v.__traced) return; v.__traced = true;
+        for (const ev of ['did-start-loading', 'load-commit', 'dom-ready', 'did-fail-load', 'did-navigate', 'did-attach'])
+          v.addEventListener(ev, (e) => { const tab = tabs.find((t) => t.viewEl === v); say(ev, { tab: tab ? tab.id : null, url: e.url, main: e.isMainFrame, code: e.errorCode, pend: tab && tab.pendingNavUrl, from: tab && tab.pendingNavFrom }); });
+        say('webview', { src: v.getAttribute('src') }); };
+      document.querySelectorAll('webview').forEach(watch);
+      new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.tagName === 'WEBVIEW') watch(n); }).observe(document.body, { childList: true, subtree: true });
+      return 1; })()`);
+    // The chrome's scripts define their globals before init() runs (DOMContentLoaded), and init() is
+    // what wires the address bar's Enter; an Enter before that goes nowhere and init() then clears the
+    // bar. stripReady flips once init() has built the strip (openStrip, after wireChrome): from then
+    // on the bar is live. Before it the window is not even on screen, so no user can type there.
+    await chrome.waitFor("typeof stripReady === 'boolean' && stripReady === true && !!document.getElementById('omnibox')", 20000);
     const shot = async (name) => {
       // An offscreen window never gets a real blur, so the omnibox panel the
       // test opened stays up; and the test profile's Look Sync toast is not
@@ -168,7 +190,8 @@ async function guest(urlRe, notId) {
     const activeSeen = () => chrome.ev(`(() => { const t = getActiveTab(); let read = '';
       try { read = t ? String(readCurrentUrl(t) || '') : ''; } catch (e) { read = 'threw: ' + e.message; }
       return JSON.stringify({ url: t ? t.url : null, readCurrentUrl: read, tabs: tabs.length, activeTabId,
-        stripReady: typeof stripReady === 'boolean' ? stripReady : 'unknown', omnibox: document.getElementById('omnibox').value }); })()`)
+        stripReady: typeof stripReady === 'boolean' ? stripReady : 'unknown', omnibox: document.getElementById('omnibox').value,
+        all: tabs.map((x) => ({ id: x.id, url: x.url, ready: !!x.ready, pend: x.pendingNavUrl, from: x.pendingNavFrom })), trace: window.__navTrace || [] }); })()`)
       .catch((e) => 'unreadable (' + e.message + ')');
     const waitActiveUrl = async (reSrc, ms) => {
       const t0 = Date.now();
