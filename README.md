@@ -287,8 +287,8 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
   other executables and DLLs come from Electron, Chromium and the npm packages in
   [CREDITS.md](CREDITS.md).
 - **Team roles:**
-  - Committers and reviewers: [@Owen-Silva](https://github.com/Owen-Silva)
-  - Approvers: [@Owen-Silva](https://github.com/Owen-Silva)
+  - Committers and reviewers: the owner
+  - Approvers: the owner
 - An approver approves every signing request by hand. Pull requests are not accepted right now.
 
 ### Privacy policy
