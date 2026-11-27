@@ -81,10 +81,12 @@ function sandbox() {
   check(c.created.length === 0 && c.stripWaiting.length === 0, 'an empty Enter does nothing (as before)');
 }
 {
-  // the e2e that flaked waits for a tab before typing (the sturdier wait), for both search e2es
-  for (const f of ['bravesearch-e2e.js', 'search-page-e2e.js']) {
+  // both search e2es wait before they type: search-page-e2e for the first tab, bravesearch-e2e for the
+  // strip itself (stripReady, which flips once init() has wired the bar and built the strip)
+  const waits = { 'bravesearch-e2e.js': 'stripReady === true', 'search-page-e2e.js': '!!getActiveTab()' };
+  for (const [f, wait] of Object.entries(waits)) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-    check(src.indexOf("!!getActiveTab()") > 0, f + ': waits for the first tab before it types in the omnibox');
+    check(src.indexOf(wait) > 0, f + ': waits (' + wait + ') before it types in the omnibox');
   }
 }
 
