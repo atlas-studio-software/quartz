@@ -22,8 +22,10 @@
  *   - no tag v<version> exists yet on origin (a tag is never moved or reused);
  *   - the 48 h cap: no release was published in the last 48 h (pre-releases count);
  *   - release notes exist at that commit in docs/releases/v<version>.md: non-empty, at most 2000
- *     characters (what the update card shows), no local paths. They are printed for review: the
- *     same text becomes the GitHub release and the public posts;
+ *     characters (what the update card shows), no local paths, starting with "# Quartz <version>".
+ *     They are printed for review: the same text becomes the GitHub release and the public posts.
+ *     Without --send the gate also prints the exact release body --send would set (releaseBody):
+ *     the install text, a blank line, then the notes file byte for byte, with its length;
  *   - with --result: the cloudtest run tested exactly this commit and ran exactly the full suite:
  *       run.json: recipe quartz-core-public, mode committed, base = the commit;
  *       the job log (log.txt): exactly one summary line between @@cloudtest-begin@@ and
@@ -46,9 +48,12 @@
  *      worktree beside the live checkout cannot have) on master, at exactly the commit, clean.
  *   2. The draft release v<version> must exist (gh, signed in), name the commit, and carry
  *      Quartz-Setup.exe. Publishing without it would break every installed copy's download link.
- *   3. node tools/release-tag.js --push in <dir>: signs, verifies and pushes the tag.
- *   4. gh release edit v<version> --draft=false --latest.
- *   5. The public feed is read back and must name v<version> as the latest release.
+ *   3. The release notes go on the draft: releaseBody(the draft's own body, the notes file at the
+ *      commit) through gh release edit --notes-file, then the draft is read back (gh api) and its
+ *      notes part must equal the file (checkReadBack). A mismatch stops here: no tag, still a draft.
+ *   4. node tools/release-tag.js --push in <dir>: signs, verifies and pushes the tag.
+ *   5. gh release edit v<version> --draft=false --latest.
+ *   6. The public feed is read back and must name v<version> as the latest release.
  *
  * OUTPUT. "release-gate: PASS|FAIL <check>" lines, the notes, the cloudtest command, one
  * "release-gate: GO|NO-GO ..." line, and last the line callers read:
@@ -57,11 +62,75 @@
  * (the why says what had already gone out); done = published and read back.
  */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const L = require('./release-lib');
 
 const NOTES_DIR = 'docs/releases';
 const NOTES_MAX = 2000;
+// What the installer workflow writes as the draft's body (installer.yml, "Draft release" step).
+const INSTALL_TEMPLATE = 'tools/installer/draft-notes.md';
+
+/*
+ * THE RELEASE BODY. A published release's body is the draft's install text, a blank line, then
+ * docs/releases/v<version>.md byte for byte (it starts with its own "# Quartz <version>" heading).
+ * The install text is the draft's body with every \r dropped, cut before a "# Quartz <version>"
+ * heading already in it (so running --send again replaces the notes instead of adding a second
+ * copy), and with its trailing newlines trimmed. Read back, the notes part must equal the file
+ * after every \r is dropped; GitHub may drop exactly one final newline, and the gate says if it did.
+ */
+const notesHeading = (version) => '# Quartz ' + version;
+/** Where the notes heading starts in \r-free text: at 0, or right after a blank line; else -1. */
+function notesStart(text, version) {
+  const h = notesHeading(version);
+  const endsLine = (at) => at === text.length || text[at] === '\n';
+  if (text.startsWith(h) && endsLine(h.length)) return 0;
+  for (let i = text.indexOf('\n\n' + h); i >= 0; i = text.indexOf('\n\n' + h, i + 1)) {
+    if (endsLine(i + 2 + h.length)) return i + 2;
+  }
+  return -1;
+}
+/** The body --send sets: draftBody's install text + "\n\n" + the notes file, exactly. */
+function releaseBody(draftBody, notes, version) {
+  const n = String(notes == null ? '' : notes);
+  if (notesStart(n.replace(/\r/g, ''), version) !== 0) throw new Error('the notes do not start with "' + notesHeading(version) + '"');
+  let install = String(draftBody == null ? '' : draftBody).replace(/\r/g, '');
+  const at = notesStart(install, version);
+  if (at >= 0) install = install.slice(0, at);
+  install = install.replace(/\n+$/, '');
+  return install ? install + '\n\n' + n : n;
+}
+/** A body read back from GitHub against the notes file: { ok, droppedNewline, why }. */
+function checkReadBack(body, notes, version) {
+  const b = String(body == null ? '' : body).replace(/\r/g, '');
+  const n = String(notes == null ? '' : notes).replace(/\r/g, '');
+  const at = notesStart(b, version);
+  if (at < 0) return { ok: false, droppedNewline: false, why: 'the body read back has no "' + notesHeading(version) + '" heading' };
+  const part = b.slice(at);
+  if (part === n) return { ok: true, droppedNewline: false, why: 'the notes part equals the file (' + n.length + ' characters)' };
+  if (n.endsWith('\n') && part === n.slice(0, -1)) return { ok: true, droppedNewline: true, why: 'the notes part equals the file apart from one final newline, which GitHub dropped' };
+  let k = 0;
+  while (k < part.length && k < n.length && part[k] === n[k]) k++;
+  return { ok: false, droppedNewline: false, why: 'the notes part read back (' + part.length + ' characters) differs from the file (' + n.length + ') from character ' + k };
+}
+/**
+ * The installer workflow's draft body from tools/installer/draft-notes.md, as its sed makes it:
+ * VERSION -> the version (first one per line), the other build's block dropped, the marker lines
+ * dropped. signed picks the <!-- signed --> block, else <!-- unsigned -->.
+ */
+function renderInstallTemplate(text, version, signed) {
+  const drop = signed ? 'unsigned' : 'signed';
+  const out = [];
+  let skipping = false;
+  for (const raw of String(text).split('\n')) {
+    const line = raw.replace(/\r$/, '');
+    if (skipping) { if (line === '<!-- end -->') skipping = false; continue; }
+    if (line === '<!-- ' + drop + ' -->') { skipping = true; continue; }
+    if (/^<!-- (signed|unsigned|end) -->$/.test(line)) continue;
+    out.push(raw.replace('VERSION', version));
+  }
+  return out.join('\n');
+}
 const SUMMARY_RE = /^quartz-suite: (\d+) files: (\d+) pass, (\d+) FAIL, (\d+) skipped \| checks (\d+) passed, (\d+) failed\s*$/;
 // Skips that mean "this runner cannot run it", seen on every cloudtest run, never "it failed".
 const KNOWN_SKIPS = [
@@ -299,9 +368,20 @@ async function gate(o) {
     const bad = !t ? 'missing or empty at ' + sha.slice(0, 7) + ': ' + rel
       : t.length > NOTES_MAX ? rel + ' is ' + t.length + ' characters; the update card shows ' + NOTES_MAX
         : PERSONAL.test(t) ? rel + ' names a local path; the notes are public'
-          : '';
+          : notesStart(String(notes).replace(/\r/g, ''), version) !== 0 ? rel + ' does not start with "' + notesHeading(version) + '" (the release body finds the notes by that heading)'
+            : '';
     add('release notes', !bad, bad || rel + ' (' + t.length + ' characters, printed below for review)');
     if (t) { say('----- ' + rel + ' -----'); for (const l of t.split(/\r?\n/)) say('  ' + l); say('----- end of notes -----'); }
+    // Without --send: the exact body --send would set, unindented, with its length.
+    if (!bad && !o.send) {
+      const tpl = await show(INSTALL_TEMPLATE);
+      const body = releaseBody(tpl === null ? '' : renderInstallTemplate(tpl, version, false), notes, version);
+      say('----- the release body --send would set: ' + body.length + ' characters, ' + Buffer.byteLength(body) + ' bytes -----');
+      say('(install text: ' + (tpl === null ? 'none, there is no ' + INSTALL_TEMPLATE + ' at ' + sha.slice(0, 7) : INSTALL_TEMPLATE + ' at ' + sha.slice(0, 7) + ', unsigned block')
+        + '. --send uses the draft\'s own install text, cut before any "' + notesHeading(version) + '" already in it.)');
+      for (const l of body.split('\n')) say(l);
+      say('----- end of the release body -----');
+    }
   }
 
   // cloudtest.
@@ -361,8 +441,32 @@ async function send(o, base, k) {
   if (rel.target_commitish !== sha) return refuse('the draft ' + tag + ' was built from ' + String(rel.target_commitish).slice(0, 12) + ', not ' + sha.slice(0, 12) + ': run the installer workflow again on this commit');
   const asset = (rel.assets || []).find((a) => a.name === L.INSTALLER_ASSET);
   if (!asset || !(asset.size > 0) || (asset.state && asset.state !== 'uploaded')) return refuse('the draft ' + tag + ' has no uploaded ' + L.INSTALLER_ASSET + '; publishing it would break every installed copy\'s download link');
+  if (rel.id === undefined || rel.id === null) return refuse('the draft ' + tag + ' has no release id to read its notes back by');
+  let body;
+  try { body = releaseBody(rel.body, base.notes, base.version); } catch (e) { return refuse('the release body could not be made: ' + e.message); }
 
-  // Outward from here.
+  // Outward from here. First the notes, on the draft (drafts are not public), then read back.
+  const lastLine = (s) => String(s || '').trim().split(/\r?\n/).pop();
+  const still = '; no tag was pushed and nothing was published (the release is still a draft)';
+  say('----- the release body for ' + tag + ': ' + body.length + ' characters, ' + Buffer.byteLength(body) + ' bytes -----');
+  for (const l of body.split('\n')) say(l);
+  say('----- end of the release body -----');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'quartz-release-notes-'));
+  let e = null, rb = null;
+  try {
+    const file = path.join(tmp, 'notes.md');
+    fs.writeFileSync(file, body);
+    e = await sh('gh', ['release', 'edit', tag, '--repo', L.SLUG, '--notes-file', file], { cwd: dir });
+    if (e.code === 0) rb = await sh('gh', ['api', 'repos/' + L.SLUG + '/releases/' + rel.id], { cwd: dir });
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  if (e.code !== 0) return finish('failed', 'setting the release notes on the draft ' + tag + ' failed: ' + lastLine(e.stderr) + still, base);
+  let back = null;
+  try { back = JSON.parse(rb.stdout); } catch { /* checked below */ }
+  if (rb.code !== 0 || !back || typeof back.body !== 'string') return finish('failed', 'the draft ' + tag + '\'s notes could not be read back: ' + (rb.code !== 0 ? lastLine(rb.stderr) : 'no body in the reply') + still, base);
+  const v = checkReadBack(back.body, base.notes, base.version);
+  say('release-gate: notes read back: ' + (v.ok ? 'MATCH' : 'MISMATCH') + ': ' + v.why + (v.ok && !v.droppedNewline ? ' (no final newline dropped)' : ''));
+  if (!v.ok) return finish('failed', 'the release notes read back from the draft ' + tag + ' do not equal ' + NOTES_DIR + '/' + tag + '.md: ' + v.why + still, base);
+
   const t = await sh('node', ['tools/release-tag.js', '--push'], { cwd: dir });
   const tline = (t.stdout.split(/\r?\n/).filter((l) => /^release-tag: /.test(l)).pop() || '').trim();
   say(tline || 'release-tag: (no summary line)');
@@ -380,7 +484,7 @@ async function send(o, base, k) {
   return finish('done', 'published ' + tag + ' at ' + sha.slice(0, 7), base);
 }
 
-module.exports = { gate, judgeResult, markedSummary, parseSummary, cloudtestCommand, KNOWN_SKIPS, NOTES_DIR, RECIPE_COMMAND, SNAPSHOT_ONLY };
+module.exports = { gate, judgeResult, markedSummary, parseSummary, cloudtestCommand, releaseBody, checkReadBack, renderInstallTemplate, KNOWN_SKIPS, NOTES_DIR, RECIPE_COMMAND, SNAPSHOT_ONLY, INSTALL_TEMPLATE };
 
 if (require.main === module) {
   const argv = process.argv.slice(2);

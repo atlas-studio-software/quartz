@@ -292,22 +292,39 @@ async function main() {
     const sha = w.commit({ 'package.json': PKG('0.1.2'), 'package-lock.json': LOCK('0.1.2'), 'docs/releases/v0.1.2.md': NOTES }, 'Quartz 0.1.2', true);
     const dir = runDir(w, sha);
     const clone = w.releaseClone();
-    const draft = (o) => Object.assign({ tag_name: 'v0.1.2', draft: true, target_commitish: sha, assets: [{ name: 'Quartz-Setup.exe', size: 1000, state: 'uploaded' }] }, o || {});
+    const INSTALL = 'Quartz 0.1.2 for Windows 11 (x64).\n\n**Install:** download `Quartz-Setup.exe` below and run it.\n';
+    const draft = (o) => Object.assign({ id: 777, tag_name: 'v0.1.2', draft: true, target_commitish: sha, body: INSTALL, assets: [{ name: 'Quartz-Setup.exe', size: 1000, state: 'uploaded' }] }, o || {});
+    /**
+     * gh: the releases list; `release edit --notes-file` stores the file's text as the draft's body
+     * (opts.readBack(body) may change what GitHub keeps); `api .../releases/<id>` reads it back;
+     * `release edit --draft=false` publishes (opts.editFails refuses that one, opts.notesFail the first).
+     */
     const send = async (opts) => {
       const f = fakeFeed();
-      const said = { list: opts.list === undefined ? [draft()] : opts.list };
+      const said = { list: opts.list === undefined ? [draft()] : opts.list, body: null, notesFiles: [] };
       const sh = fakeSh({
         gh: async (args) => {
-          if (args[0] === 'api') return { code: 0, stdout: JSON.stringify(said.list), stderr: '' };
-          if (args[0] === 'release' && args[1] === 'edit') { if (opts.editFails) return { code: 1, stdout: '', stderr: 'HTTP 422' }; if (!opts.feedStale) { f.latest = 'v0.1.2'; f.list.push({ tag: 'v0.1.2', at: NOW }); } return { code: 0, stdout: '', stderr: '' }; }
+          if (args[0] === 'api' && /\/releases\?per_page=100$/.test(args[1])) return { code: 0, stdout: JSON.stringify(said.list), stderr: '' };
+          if (args[0] === 'api' && args[1] === 'repos/' + L.SLUG + '/releases/777') return opts.readBackFails ? { code: 1, stdout: '', stderr: 'HTTP 502' } : { code: 0, stdout: JSON.stringify({ id: 777, draft: true, body: said.body }), stderr: '' };
+          if (args[0] === 'release' && args[1] === 'edit' && args.includes('--notes-file')) {
+            if (opts.notesFail) return { code: 1, stdout: '', stderr: 'HTTP 422 notes' };
+            const file = args[args.indexOf('--notes-file') + 1];
+            const text = fs.readFileSync(file, 'utf8');
+            said.notesFiles.push(file);
+            said.body = opts.readBack ? opts.readBack(text) : text;
+            return { code: 0, stdout: '', stderr: '' };
+          }
+          if (args[0] === 'release' && args[1] === 'edit' && args.includes('--draft=false')) { if (opts.editFails) return { code: 1, stdout: '', stderr: 'HTTP 422' }; if (!opts.feedStale) { f.latest = 'v0.1.2'; f.list.push({ tag: 'v0.1.2', at: NOW }); } return { code: 0, stdout: '', stderr: '' }; }
           return { code: 1, stdout: '', stderr: 'unexpected gh ' + args.join(' ') };
         },
         node: async (args) => ({ code: opts.tagFails ? 1 : 0, stdout: opts.tagFails ? 'release-tag: refused: no signing key\n' : 'Signing...\nrelease-tag: v0.1.2 signed and verified (quartz-release-signing, SHA256:abc), pushed\n', stderr: '' }),
       });
       const say = quiet();
       const r = await G.gate({ cwd: w.work, commit: sha, result: dir, fetch: f.fetch, sh, say, now: () => NOW, send: true, clone: opts.clone === undefined ? clone : opts.clone, sleep: async () => {} });
-      return { r, a: autonomy(say.lines), sh, say };
+      return { r, a: autonomy(say.lines), sh, say, said };
     };
+    const published = (x) => x.sh.calls.some((c) => c[0] === 'gh' && c[1] === 'release' && c.includes('--draft=false'));
+    const tagged = (x) => x.sh.calls.some((c) => c[0] === 'node');
     let x = await send({ clone: '' });
     check(x.a.result === 'refused' && /needs --clone/.test(x.a.why) && x.sh.outward().length === 0, '--send without --clone: refused, nothing outward', x.a);
     const wt = path.join(w.dir, 'wt'); git(w.work, 'worktree', 'add', '-q', '--detach', wt, sha);
@@ -322,7 +339,7 @@ async function main() {
     x = await send({ list: [draft({ draft: false })] });
     check(x.a.result === 'refused' && /already published/.test(x.a.why), 'already published: refused', x.a);
     x = await send({ tagFails: true });
-    check(x.a.result === 'failed' && /nothing was published/.test(x.a.why) && !x.sh.calls.some((c) => c[0] === 'gh' && c[1] === 'release'), 'release-tag.js refuses: failed, no publish attempted', x.a);
+    check(x.a.result === 'failed' && /nothing was published/.test(x.a.why) && !published(x), 'release-tag.js refuses: failed, no publish attempted', x.a);
     x = await send({ editFails: true });
     check(x.a.result === 'failed' && /tag v0\.1\.2 is pushed, but publishing the draft failed/.test(x.a.why), 'publishing fails: failed, says the tag already went out', x.a);
     x = await send({ feedStale: true });
@@ -330,11 +347,103 @@ async function main() {
     x = await send({});
     const order = x.sh.outward().map((c) => c.slice(0, 3).join(' '));
     check(x.a.result === 'done' && x.a.target === 'v0.1.2@' + sha.slice(0, 7), '--send on GO: done', x.a);
-    check(order[0] === 'gh api repos/' + L.SLUG + '/releases?per_page=100' && order[1] === 'node tools/release-tag.js --push' && order[2] === 'gh release edit' && order.length === 3,
-      '--send order: check the draft, sign and push the tag, publish (nothing else)', order);
-    const edit = x.sh.outward()[2];
-    check(edit.includes('--draft=false') && edit.includes('--latest') && edit.includes(L.SLUG) && edit.includes('v0.1.2'), 'the publish names the repo, the tag, --draft=false --latest', edit);
+    const out = x.sh.outward();
+    check(order.length === 5 && order[0] === 'gh api repos/' + L.SLUG + '/releases?per_page=100' && order[1] === 'gh release edit' && out[1].includes('--notes-file')
+      && out[2].join(' ') === 'gh api repos/' + L.SLUG + '/releases/777' && order[3] === 'node tools/release-tag.js --push' && order[4] === 'gh release edit' && out[4].includes('--draft=false'),
+      '--send order: check the draft, set its notes, read them back, sign and push the tag, publish (nothing else)', out.map((c) => c.join(' ')));
+    const edit = out[out.length - 1];
+    check(edit.includes('--draft=false') && edit.includes('--latest') && edit.includes(L.SLUG) && edit.includes('v0.1.2') && !edit.includes('--notes-file'), 'the publish names the repo, the tag, --draft=false --latest', edit);
     check(x.sh.calls.find((c) => c[0] === 'node') && true, 'release-tag.js ran (faked) in the release clone');
+
+    // ---- the release notes on the release (t_678846) ---------------------------------------------
+    const BODY = INSTALL.replace(/\n+$/, '') + '\n\n' + NOTES;
+    const notesEdit = out[1];
+    check(notesEdit.slice(0, 5).join(' ') === 'gh release edit v0.1.2 --repo' && notesEdit.includes(L.SLUG) && !notesEdit.includes('--draft=false') && !notesEdit.includes('--notes'),
+      'the notes go on with --notes-file on the draft, in a call of their own', notesEdit);
+    check(x.said.body === BODY, 'the body set = the draft\'s install text, a blank line, the notes file exactly', { set: x.said.body, want: BODY });
+    check(x.said.notesFiles.length === 1 && !fs.existsSync(x.said.notesFiles[0]), 'the notes file was a temp file, removed afterwards', x.said.notesFiles);
+    check(x.say.lines.includes('----- the release body for v0.1.2: ' + BODY.length + ' characters, ' + Buffer.byteLength(BODY) + ' bytes -----'), 'the body --send sets is printed with its length');
+    check(x.say.lines.some((l) => /^release-gate: notes read back: MATCH: .*\(no final newline dropped\)$/.test(l)), 'the read-back says it matched and that no newline was dropped');
+
+    // Run again over a draft that already has the notes (and old ones): replaced, never doubled.
+    x = await send({ list: [draft({ body: BODY.replace(/\n/g, '\r\n') })] });
+    check(x.a.result === 'done' && x.said.body === BODY, '--send again over a body that already has the notes (CRLF): the same body, no second copy', x.said.body);
+    x = await send({ list: [draft({ body: INSTALL + '\n# Quartz 0.1.2\n\n- An older draft of the notes.\n' })] });
+    check(x.a.result === 'done' && x.said.body === BODY, 'old notes already on the draft are replaced from their heading on', x.said.body);
+
+    // GitHub dropping the final newline is allowed and said; anything else stops before the tag.
+    x = await send({ readBack: (b) => b.replace(/\n$/, '') });
+    check(x.a.result === 'done' && x.say.lines.some((l) => /notes read back: MATCH: .*one final newline, which GitHub dropped/.test(l)), 'read back without its final newline: allowed, and said', x.say.lines.filter((l) => /read back/.test(l)));
+    x = await send({ readBack: (b) => b.replace('A fix the user', 'A fix someone') });
+    check(x.a.result === 'failed' && /do not equal docs\/releases\/v0\.1\.2\.md: .*from character/.test(x.a.why) && /still a draft/.test(x.a.why) && !tagged(x) && !published(x),
+      'a read-back mismatch: failed, no tag signed, never published, says it is still a draft', x.a);
+    x = await send({ readBack: (b) => b.replace('\n\n# Quartz 0.1.2', '\n\n# Quartz 0.1.3') });
+    check(x.a.result === 'failed' && /no "# Quartz 0\.1\.2" heading/.test(x.a.why) && !tagged(x) && !published(x), 'a read-back without the notes heading: failed before the tag', x.a);
+    x = await send({ notesFail: true });
+    check(x.a.result === 'failed' && /setting the release notes on the draft v0\.1\.2 failed: HTTP 422 notes; no tag was pushed/.test(x.a.why) && !tagged(x) && !published(x), 'setting the notes fails: failed, nothing signed or published', x.a);
+    x = await send({ readBackFails: true });
+    check(x.a.result === 'failed' && /could not be read back: HTTP 502/.test(x.a.why) && !tagged(x) && !published(x), 'the read-back fails: failed, nothing signed or published', x.a);
+    x = await send({ list: [draft({ id: undefined })] });
+    check(x.a.result === 'refused' && /no release id/.test(x.a.why) && x.sh.outward().length === 1, 'a draft with no id: refused before anything is set', x.a);
+  }
+
+  // ---- the release body: pure helpers (t_678846) ------------------------------------------------------
+  {
+    const N = '# Quartz 0.1.3\n\n- Images on the results page.\n';
+    const I = 'Quartz 0.1.3 for Windows 11 (x64).\n\n**Install:** run it.\n';
+    const B = 'Quartz 0.1.3 for Windows 11 (x64).\n\n**Install:** run it.\n\n' + N;
+    const rb = (...a) => { try { return G.releaseBody(...a); } catch (e) { return 'threw: ' + e.message; } };
+    check(typeof G.releaseBody === 'function' && typeof G.checkReadBack === 'function' && typeof G.renderInstallTemplate === 'function', 'release-gate.js exports releaseBody, checkReadBack and renderInstallTemplate');
+    check(rb(I, N, '0.1.3') === B, 'releaseBody: install text (trailing newline trimmed) + "\\n\\n" + the notes exactly');
+    check(rb(I + '\n\n\n', N, '0.1.3') === B && rb(I.replace(/\n/g, '\r\n'), N, '0.1.3') === B, 'releaseBody: extra trailing newlines and CRLF in the draft give the same body');
+    check(rb(B, N, '0.1.3') === B && rb(rb(B, N, '0.1.3'), N, '0.1.3') === B, 'releaseBody: idempotent over a body that already has the notes');
+    check(rb(I + '\n# Quartz 0.1.3\n\n- old\n', N, '0.1.3') === B, 'releaseBody: notes already on the draft are replaced from their heading on');
+    check(rb(I + '\n# Quartz 0.1.30\n\n- another release\n', N, '0.1.3') === I + '\n# Quartz 0.1.30\n\n- another release\n\n' + N, 'releaseBody: "# Quartz 0.1.30" is not 0.1.3\'s heading');
+    check(rb('', N, '0.1.3') === N && rb(N, N, '0.1.3') === N, 'releaseBody: no install text -> the notes alone');
+    check(/^threw: the notes do not start with "# Quartz 0\.1\.3"/.test(rb(I, '\n' + N, '0.1.3')) && /^threw/.test(rb(I, '# Quartz 0.1.2\n', '0.1.3')), 'releaseBody: notes without their own heading are refused');
+    const cr = (b, n) => (typeof G.checkReadBack === 'function' ? G.checkReadBack(b, n || N, '0.1.3') : { ok: null });
+    check(cr(B).ok === true && cr(B).droppedNewline === false, 'checkReadBack: equal -> ok, nothing dropped');
+    check(cr(B.replace(/\n/g, '\r\n')).ok === true, 'checkReadBack: CRLF read back -> ok (every \\r dropped)');
+    check(cr(B.slice(0, -1)).ok === true && cr(B.slice(0, -1)).droppedNewline === true, 'checkReadBack: one final newline dropped -> ok, and said');
+    check(cr(B.slice(0, -1), N + '\n').ok === false, 'checkReadBack: two final newlines dropped -> not ok');
+    check(cr(B.replace('Images', 'Imagez')).ok === false && /from character 23/.test(cr(B.replace('Images', 'Imagez')).why), 'checkReadBack: a changed character -> not ok, says where', cr(B.replace('Images', 'Imagez')).why);
+    check(cr(I).ok === false && /no "# Quartz 0\.1\.3" heading/.test(cr(I).why), 'checkReadBack: no notes heading -> not ok');
+    check(cr(B + '\n- added on GitHub\n').ok === false, 'checkReadBack: text added after the notes -> not ok');
+    const TPL = 'Quartz VERSION for Windows 11 (x64).\n\n<!-- unsigned -->\n**SmartScreen will warn**.\n<!-- end -->\n<!-- signed -->\n**Code-signed:** VERSION is signed.\n<!-- end -->\n\n**Updates:** later.\n';
+    const ri = (s) => (typeof G.renderInstallTemplate === 'function' ? G.renderInstallTemplate(TPL, '0.1.3', s) : null);
+    check(ri(false) === 'Quartz 0.1.3 for Windows 11 (x64).\n\n**SmartScreen will warn**.\n\n**Updates:** later.\n', 'renderInstallTemplate: unsigned = the workflow\'s sed (VERSION, the signed block and every marker dropped)', ri(false));
+    check(ri(true) === 'Quartz 0.1.3 for Windows 11 (x64).\n\n**Code-signed:** 0.1.3 is signed.\n\n**Updates:** later.\n', 'renderInstallTemplate: signed keeps only the signed block', ri(true));
+  }
+
+  // ---- the gate without --send: the body it would set, from the gated commit (t_678846) ------------
+  {
+    const w = world(); const f = fakeFeed();
+    const TPL = 'Quartz VERSION for Windows 11 (x64).\n\n<!-- unsigned -->\n**SmartScreen will warn**.\n<!-- end -->\n<!-- signed -->\n**Code-signed.**\n<!-- end -->\n';
+    const sha = w.commit({ 'package.json': PKG('0.1.2'), 'package-lock.json': LOCK('0.1.2'), 'docs/releases/v0.1.2.md': NOTES, 'tools/installer/draft-notes.md': TPL }, 'Quartz 0.1.2', true);
+    // The working tree says something else: the gate must not read it.
+    write(w.work, 'docs/releases/v0.1.2.md', '# Quartz 0.1.2\n\n- NOT COMMITTED.\n');
+    const sh = fakeSh(); const say = quiet();
+    await G.gate({ cwd: w.work, commit: sha, result: runDir(w, sha), fetch: f.fetch, sh, say, now: () => NOW });
+    const BODY = 'Quartz 0.1.2 for Windows 11 (x64).\n\n**SmartScreen will warn**.\n\n' + NOTES;
+    const i = say.lines.indexOf('----- the release body --send would set: ' + BODY.length + ' characters, ' + Buffer.byteLength(BODY) + ' bytes -----');
+    const j = say.lines.indexOf('----- end of the release body -----');
+    check(i >= 0 && j > i, 'dry run: prints the body --send would set, with its length', say.lines.filter((l) => /release body/.test(l)));
+    check(i >= 0 && say.lines.slice(i + 2, j).join('\n') === BODY, 'dry run: the printed body is exactly the install text + the notes, unindented', say.lines.slice(i + 2, j));
+    check(!say.lines.some((l) => /NOT COMMITTED/.test(l)), 'the notes come from the gated commit (git show), never the working tree');
+    check(sh.outward().length === 0, 'dry run: no gh call, nothing outward', sh.outward());
+    git(w.work, 'checkout', '--', '.');
+
+    // A missing notes file, or notes without the heading: a gate FAIL, NO-GO, and no body printed.
+    for (const [label, files, re] of [
+      ['no docs/releases file', { 'package.json': PKG('0.1.3'), 'package-lock.json': LOCK('0.1.3') }, /missing or empty at .*docs\/releases\/v0\.1\.3\.md/],
+      ['notes without their heading', { 'package.json': PKG('0.1.3'), 'package-lock.json': LOCK('0.1.3'), 'docs/releases/v0.1.3.md': '- a line, no heading\n' }, /does not start with "# Quartz 0\.1\.3"/],
+    ]) {
+      const s2 = w.commit(files, label, true);
+      const say2 = quiet();
+      const r2 = await G.gate({ cwd: w.work, commit: s2, result: runDir(w, s2), fetch: f.fetch, sh: fakeSh(), say: say2, now: () => NOW });
+      const c = r2.checks.find((k) => k.name === 'release notes');
+      check(!r2.go && c && !c.ok && re.test(c.text) && say2.lines.some((l) => /^release-gate: NO-GO/.test(l)) && !say2.lines.some((l) => /^----- the release body/.test(l)), label + ': the release-notes check FAILs, NO-GO', c);
+    }
   }
 
   // ---- autonomy mode: the contract's 21 vectors, then --send refused while ON or PAUSED --------------
