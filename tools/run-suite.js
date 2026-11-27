@@ -171,6 +171,9 @@ const TESTS = [
   // The Home's Markets card sizes, S / M / L: the stored size's validation (absent = M, no migration), a save
   // then a fresh load, app.js's `newtab:markets` line, and the heights and lines per size read off newtab.css.
   { name: 'markets-size', file: 'tests/markets-size-test.js' },
+  // Markets' data (stocks.js): Finnhub only, no request to any yahoo host; a free key's refused history is
+  // asked once per key, said once, and the chart area says "No price history on Finnhub's free plan."
+  { name: 'stocks', file: 'tests/stocks-test.js' },
   // A 12-symbol Markets card at L (uncapped, 204 + 32 x 12) in a 1536x864 window: the head, the last line, the +
   // and the foot, then Customize mode's x and S / M / L, each reached with the wheel, whole, uncovered, unclipped.
   { name: 'markets-reach-e2e', file: 'markets-reach-e2e.js', e2e: true },

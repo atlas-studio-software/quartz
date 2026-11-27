@@ -52,11 +52,14 @@
  *   snapshot  GET /api/v1/quote — {c,d,dp,h,l,o,pc,t}. The day's open, high,
  *             low and previous close come from here; the socket only moves
  *             `c` after that.
- *   history   GET /api/v1/stock/candle first, ONCE per session. Free keys
- *             have been answered 403 on that endpoint since 2023, so the 403
- *             is a documented outcome rather than a failure: the whole thing
- *             falls through to Yahoo's keyless chart JSON, which needs no key
- *             and gives the same minute closes.
+ *   history   GET /api/v1/stock/candle, Finnhub only. Free keys have been
+ *             answered 403 on that endpoint since 2023, so the 403 is a
+ *             documented outcome rather than a failure: it is remembered for
+ *             this key ('denied'), the endpoint is not asked again until the
+ *             key changes, and the tile's chart area says "No price history
+ *             on Finnhub's free plan." instead of drawing. The live price and
+ *             the day's numbers (/quote, the socket) are unaffected. Finnhub
+ *             is the only market-data service this module talks to.
  *
  * THE CALL BUDGET. The free tier is 60 REST calls a minute. `createBudget`
  * is a plain token bucket over a 60 s window and every REST call goes through
@@ -87,12 +90,6 @@ const MAX_SYMBOLS = 8;
 
 const FINNHUB_REST = 'https://finnhub.io/api/v1';
 const FINNHUB_WS = 'wss://ws.finnhub.io';
-const YAHOO_CHART = 'https://query1.finance.yahoo.com/v8/finance/chart/';
-
-/** Yahoo answers a bare fetch with 403; it wants to see a browser. */
-const YAHOO_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
-  '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
 /* --- timings ------------------------------------------------------------- */
 
@@ -342,37 +339,6 @@ function parseCandles(json) {
 }
 
 /**
- * Yahoo's keyless chart JSON — the fallback the free tier actually gets.
- * `close[]` carries nulls for minutes with no trade; those are dropped rather
- * than interpolated, so a thin pre-market draws as the gaps it really is.
- */
-function parseYahooChart(json) {
-  const result = json && json.chart && Array.isArray(json.chart.result)
-    ? json.chart.result[0] : null;
-  if (!result || typeof result !== 'object') return null;
-  const stamps = Array.isArray(result.timestamp) ? result.timestamp : [];
-  const quote = result.indicators && Array.isArray(result.indicators.quote)
-    ? result.indicators.quote[0] : null;
-  const closes = quote && Array.isArray(quote.close) ? quote.close : [];
-  const points = [];
-  for (let i = 0; i < stamps.length; i += 1) {
-    const stamp = Number(stamps[i]);
-    const close = Number(closes[i]);
-    if (!Number.isFinite(stamp) || !Number.isFinite(close) || close <= 0) continue;
-    points.push({ t: Math.round(stamp * 1000), c: close });
-  }
-  const meta = result.meta && typeof result.meta === 'object' ? result.meta : {};
-  const prevClose = Number.isFinite(Number(meta.chartPreviousClose))
-    ? Number(meta.chartPreviousClose)
-    : (Number.isFinite(Number(meta.previousClose)) ? Number(meta.previousClose) : null);
-  const last = Number.isFinite(Number(meta.regularMarketPrice))
-    ? Number(meta.regularMarketPrice)
-    : (points.length ? points[points.length - 1].c : null);
-  if (!points.length && last === null) return null;
-  return { points, prevClose, last };
-}
-
-/**
  * Is this HTTP answer the key being refused, rather than the network failing?
  * 401 and 403 both mean it, and Finnhub says 403 with a body about access for
  * an endpoint a free key may not have — which is the candle endpoint, and is
@@ -543,9 +509,11 @@ function create(deps) {
   let keyState = '';
   let keyDeniedAt = 0;
   /**
-   * Which history path this key gets. 'unknown' until the first candle call,
-   * then 'finnhub' or 'yahoo' — reported, because it is the one thing about a
-   * free key that cannot be known without trying it.
+   * What history this key gets. 'unknown' until the first candle call, then
+   * 'finnhub' (it answers) or 'denied' (refused: the free plan) — reported,
+   * because it is the one thing about a free key that cannot be known without
+   * trying it. 'denied' is kept until the key changes, so the refused
+   * endpoint is asked once per key, never in a loop.
    */
   let historyPath = 'unknown';
   /** The last time any price moved, for the tile's "as of" line. */
@@ -566,8 +534,10 @@ function create(deps) {
    * and mark it stale.
    *
    * `label` is what gets logged. The URL never is: it carries the token.
+   * `quiet(status)`, when given and true, leaves an HTTP refusal to the
+   * caller to report (once), instead of a line here.
    */
-  async function getJson(url, label, headers) {
+  async function getJson(url, label, quiet) {
     const fetchFn = d.netFetch || defaultFetch();
     if (!fetchFn) return { ok: false, status: 0, json: null, reason: 'no-fetch' };
     if (!budget.take(1)) return { ok: false, status: 0, json: null, reason: 'budget' };
@@ -577,13 +547,12 @@ function create(deps) {
     try {
       const res = await fetchFn(url, {
         signal: controller ? controller.signal : undefined,
-        headers: headers || undefined,
       });
       if (timer) clearTimer(timer);
       offline = false;
       if (!res || !res.ok) {
         const status = res ? res.status : 0;
-        log(label, 'http', status);
+        if (!(typeof quiet === 'function' && quiet(status))) log(label, 'http', status);
         return { ok: false, status, json: null, reason: 'http' };
       }
       let json = null;
@@ -640,63 +609,37 @@ function create(deps) {
   }
 
   /**
-   * The day's minute closes. Finnhub first, once, because a paid key should
-   * get the better series; Yahoo for everyone else. Which one answered is
-   * remembered in `historyPath` and reported — that is the only way to know
-   * what a given key allows.
+   * The day's minute closes, from Finnhub's /stock/candle. A paid key gets
+   * them; a free key is refused (401/403), which is remembered as 'denied'
+   * for this key: no further candle call, one log line, and the chart area
+   * says so. There is no other source.
    */
   async function fetchHistory(symbol) {
     if (historyDone.has(symbol)) return;
     historyDone.add(symbol);
+    if (historyPath === 'denied') return;
 
-    if (historyPath !== 'yahoo') {
-      const to = Math.floor(now() / 1000);
-      const from = to - 60 * 60 * 24;            // a day back: enough for 1-minute
-      const url = `${FINNHUB_REST}/stock/candle?symbol=${encodeURIComponent(symbol)}` +
-        `&resolution=1&from=${from}&to=${to}&token=${encodeURIComponent(store.finnhubKey)}`;
-      const res = await getJson(url, 'candle ' + symbol);
-      if (res.ok) {
-        const points = parseCandles(res.json);
-        if (points) {
-          historyPath = 'finnhub';
-          series.set(symbol, points);
-          dirty.add(symbol);
-          return;
-        }
-        /* 200 with no_data: the endpoint works, this symbol has no bars. */
-        historyPath = 'finnhub';
-      } else if (isKeyRejection(res.status)) {
-        /* THE documented free-tier outcome. Not a bad key — /quote proves the
-           key — so it moves the history path over and says nothing else. */
-        historyPath = 'yahoo';
-        log('candle denied (' + res.status + '): free tier, using yahoo');
+    const to = Math.floor(now() / 1000);
+    const from = to - 60 * 60 * 24;            // a day back: enough for 1-minute
+    const url = `${FINNHUB_REST}/stock/candle?symbol=${encodeURIComponent(symbol)}` +
+      `&resolution=1&from=${from}&to=${to}&token=${encodeURIComponent(store.finnhubKey)}`;
+    const res = await getJson(url, 'candle ' + symbol, isKeyRejection);
+    if (res.ok) {
+      /* 200 with no_data: the endpoint works, this symbol has no bars. */
+      historyPath = 'finnhub';
+      const points = parseCandles(res.json);
+      if (points) {
+        series.set(symbol, points);
+        dirty.add(symbol);
       }
-    }
-
-    await fetchYahoo(symbol);
-  }
-
-  async function fetchYahoo(symbol) {
-    const url = `${YAHOO_CHART}${encodeURIComponent(symbol)}` +
-      '?interval=1m&range=1d&includePrePost=true';
-    const res = await getJson(url, 'yahoo ' + symbol, {
-      'User-Agent': YAHOO_UA,
-      Accept: 'application/json',
-    });
-    if (!res.ok) return;
-    const chart = parseYahooChart(res.json);
-    if (!chart) return;
-    if (historyPath === 'unknown') historyPath = 'yahoo';
-    if (chart.points.length) {
-      series.set(symbol, chart.points.slice(-MAX_SERIES_POINTS));
-      dirty.add(symbol);
-    }
-    /* Yahoo also carries the previous close, which is what the dashed line on
-       the chart is — worth taking when Finnhub has not answered yet. */
-    const prev = quotes.get(symbol);
-    if (chart.prevClose && (!prev || prev.prevClose == null)) {
-      quotes.set(symbol, Object.assign({}, prev || {}, { prevClose: chart.prevClose }));
-      dirty.add(symbol);
+    } else if (isKeyRejection(res.status)) {
+      /* THE documented free-tier outcome. Not a bad key (/quote proves the
+         key): it ends history for this key, said once. */
+      if (historyPath !== 'denied') {
+        historyPath = 'denied';
+        log('candle refused (' + res.status + '): no price history on this plan; not asked again for this key');
+        dirty.add(symbol);
+      }
     }
   }
 
@@ -1244,7 +1187,6 @@ module.exports = {
   parseQuote,
   parseSocketMessage,
   parseCandles,
-  parseYahooChart,
   isKeyRejection,
   sparkOf,
   extendSeries,

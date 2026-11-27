@@ -623,6 +623,9 @@ machine.
   Yahoo's keyless chart JSON on the 403 that free keys get there — so a free key still draws the
   day. A key Finnhub refuses shows "Finnhub rejected the key" once and then backs off for a minute
   rather than retrying in a loop.
+- v0.1.3: the Yahoo fallback is gone. Markets talks to Finnhub only; where Finnhub refuses history
+  (the free plan), the chart area says "No price history on Finnhub's free plan." and the endpoint
+  is not asked again for that key, while the live price and the day's numbers stay.
 - It costs nothing while you are not looking at it. The page subscribes on `visibilitychange` and
   unsubscribes when it hides, main ref-counts that per webContents exactly as the system stats do,
   and with the count at zero there is no socket, no timer and no traffic. On screen it repaints at

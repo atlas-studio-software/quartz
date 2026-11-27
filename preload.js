@@ -665,8 +665,9 @@ contextBridge.exposeInMainWorld('api', {
   //
   // keyState is '' or 'rejected' (Finnhub refused it; the module has backed
   // off rather than retrying). historyPath is 'unknown' until the first chart
-  // loads, then 'finnhub' (a paid key) or 'yahoo' (the free tier, whose candle
-  // endpoint answers 403). Every call resolves null if main refuses it.
+  // loads, then 'finnhub' (a paid key) or 'denied' (the free tier, whose candle
+  // endpoint answers 403: the chart says there is no history on that plan).
+  // Every call resolves null if main refuses it.
   stocks: {
     describe: () => ipcRenderer.invoke('stocks:describe'),
     // '' clears the key. Resolves the same describe() shape, already updated.

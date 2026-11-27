@@ -6301,6 +6301,16 @@ if (document.readyState === 'loading') {
   /* The selected symbol's day: the previous close as a dashed hairline, the
      line itself, and the area under it tinted by the day's sign. A line, a
      dash and a fill — no gradient stack, no glow, no second pass. */
+  /* Finnhub refused this key's history (the free plan; stocks.js historyPath
+     'denied'): the chart area says so instead of drawing a chart. The live
+     price and the day's numbers stay. */
+  var NO_HISTORY_PLAN = "No price history on Finnhub's free plan.";
+  function historyRefused() { return !!data && data.historyPath === 'denied'; }
+  function clearChart(canvas) {
+    var box = canvas.getBoundingClientRect();
+    fitCanvas(canvas, box.width || 1, box.height || 1);
+  }
+
   function drawChart(series, colours) {
     var box = canvasEl.getBoundingClientRect();
     var w = box.width || 352;
@@ -6448,7 +6458,12 @@ if (document.readyState === 'loading') {
     }
 
     // The box chart is only drawn when it is on the card (L).
-    if (size === 'l') emptyEl.hidden = drawChart(data.series, colours);
+    if (size === 'l') {
+      var refused = historyRefused();
+      var emptyText = refused ? NO_HISTORY_PLAN : 'No history yet';
+      if (emptyEl.textContent !== emptyText) emptyEl.textContent = emptyText;
+      emptyEl.hidden = refused ? (clearChart(canvasEl), false) : drawChart(data.series, colours);
+    }
     if (big.open) paintBig(colours);
 
     var when = data.lastTickAt ? clockOf(data.lastTickAt) : '';
@@ -6512,6 +6527,7 @@ if (document.readyState === 'loading') {
     var h = box.height || 320;
     var ctx = fitCanvas(big.canvas, w, h);
     if (!ctx) return;
+    if (historyRefused()) { big.geo = null; big.read.textContent = NO_HISTORY_PLAN; return; }
     var drawn = SC.draw(ctx, series, colours || tokens(), w, h,
       { gutter: 56, ticks: 5, cross: big.cross, lineWidth: 1.5, font: '11px "Segoe UI Variable Text", "Segoe UI", sans-serif' });
     big.geo = drawn.ok ? drawn.geo : null;

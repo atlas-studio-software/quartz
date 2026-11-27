@@ -7120,17 +7120,17 @@
 
   /**
    * The line under the field. The history sentence is worth saying out loud:
-   * a free key's candle endpoint answers 403, so the chart quietly comes from
-   * Yahoo instead, and a user who does not know that reads it as broken.
+   * a free key's candle endpoint answers 403, so the chart has no history,
+   * and a user who does not know that reads it as broken.
    */
   function stocksHint(st) {
     var where = 'Get a free key at finnhub.io — it streams real-time US ' +
       'stock prices. Stored by the browser itself and never given to a page.';
     if (!st || !st.hasKey) return where;
     if (st.historyPath === 'finnhub') return where + ' The chart’s history comes from Finnhub.';
-    if (st.historyPath === 'yahoo') {
-      return where + ' Free keys cannot read Finnhub’s candles, so the ' +
-        'chart’s history comes from Yahoo instead; the prices are still Finnhub’s.';
+    if (st.historyPath === 'denied') {
+      return where + ' No price history on Finnhub’s free plan, so the chart ' +
+        'is not drawn; the live prices and the day’s numbers are still shown.';
     }
     return where;
   }
