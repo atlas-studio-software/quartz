@@ -4729,6 +4729,8 @@ var HOME_NOTE_MS = 10000;
 /* Slack around a piece for its edit box, and the pointer travel that
    turns a press into a drag (a click on a box is not a move). */
 var HOME_BOX_PAD = 6;
+/* How far a box's name tag and x hang above the box (newtab.css .home-box-tag top). */
+var HOME_TAG_RISE = 11;
 var HOME_DRAG_SLOP = 5;
 /* Snapping: how close an edge has to come to a guide to stick to it, the
    page margin the guides mark (the default arrangement's own 24px), and
@@ -5113,7 +5115,7 @@ function scheduleHomeLayout() {
     homeLayoutFrame = 0;
     if (homeDrag && homeDrag.active) return;   // never re-lay the page under a drag
     layoutHome();
-    if (homeEditing) placeHomeBoxes();
+    if (homeEditing) { placeHomeBoxes(); placeHomeEditControl(); }
   });
 }
 
@@ -5277,6 +5279,10 @@ function setHomeEditing(on) {
     btn.setAttribute('aria-label', on ? 'Done customizing' : 'Customize Home');
   }
   if (tray) tray.hidden = !on;
+  // The tray opens in its own corner; placeHomeEditControl moves it if a
+  // piece is there.
+  const ctl = document.getElementById('home-edit');
+  if (ctl) ctl.classList.remove('is-right');
   if (!on) endHomeDrag(false);
   ensureHomeLayer();
   if (homeLayerEl) homeLayerEl.hidden = !on;
@@ -5388,18 +5394,23 @@ function refreshHomeEdit() {
 }
 
 /**
- * The tray opens above the Done button, in the bottom-left corner — which
- * is now a corner a piece may be put in. When the tray would cover a
- * piece there, it opens to the right of the button instead (whichever of
- * the two covers less), so a piece in that corner can still be grabbed.
+ * The tray opens above the Done button, in the bottom-left corner. In
+ * Customize it counts as taken (homeObstacles), so no drop lands under
+ * it; but a piece can already be there when Customize opens (a layout
+ * saved before, or a window of another size), or come there later (a
+ * piece put back from the tray, a resize). Then the tray moves to the
+ * bottom-right corner, when that covers less: of a piece, its edit box
+ * and the name tag and x above it. When both corners cover something it
+ * stays in the one that covers less, and where it is on a tie, so it
+ * never jumps for nothing. Only the tray moves: the Done button and the
+ * note keep their corner. Customize always opens with it bottom-left.
  */
 function placeHomeEditControl() {
   const ctl = document.getElementById('home-edit');
   const tray = document.getElementById('home-tray');
   const home = document.querySelector('.home');
   if (!ctl) return;
-  ctl.classList.remove('is-side');
-  if (!homeEditing || !homeFree || !tray || tray.hidden || !home) return;
+  if (!homeEditing || !homeFree || !tray || tray.hidden || !home) { ctl.classList.remove('is-right'); return; }
   const h = home.getBoundingClientRect();
   const covered = function () {
     const t = tray.getBoundingClientRect();
@@ -5408,16 +5419,29 @@ function placeHomeEditControl() {
       const r = homeRects[id];
       const l = Math.max(t.left, h.left + r.left - HOME_BOX_PAD);
       const rr = Math.min(t.right, h.left + r.left + r.width + HOME_BOX_PAD);
-      const tp = Math.max(t.top, h.top + r.top - HOME_BOX_PAD);
+      const tp = Math.max(t.top, h.top + r.top - HOME_BOX_PAD - HOME_TAG_RISE);
       const b = Math.min(t.bottom, h.top + r.top + r.height + HOME_BOX_PAD);
       if (rr > l && b > tp) area += (rr - l) * (b - tp);
     }
     return area;
   };
-  const above = covered();
-  if (!above) return;
-  ctl.classList.add('is-side');
-  if (covered() >= above) ctl.classList.remove('is-side');
+  const right = ctl.classList.contains('is-right');
+  const here = covered();
+  if (!here) return;
+  ctl.classList.toggle('is-right', !right);
+  if (covered() >= here) ctl.classList.toggle('is-right', right);
+}
+
+/**
+ * The open tray in page px (the coordinates of homeRects), or null when
+ * it is not open. In Customize it is one more thing a piece keeps clear of.
+ */
+function homeTrayRect() {
+  const tray = document.getElementById('home-tray');
+  const home = document.querySelector('.home');
+  if (!homeEditing || !tray || tray.hidden || !home || !tray.getClientRects().length) return null;
+  const r = homeRel(tray.getBoundingClientRect(), home.getBoundingClientRect());
+  return r.width && r.height ? r : null;
 }
 
 /**
@@ -5549,9 +5573,14 @@ function homeAnchor(id, r) {
                      nearV ? anchorOfPiece(nearV.id).v : null);
 }
 
-/** Everything a dragged piece must keep clear of. */
+/**
+ * Everything a dragged (or arrow-moved) piece must keep clear of: the Edit
+ * control's corner, the open tray, and every other piece.
+ */
 function homeObstacles(id) {
   const out = [homeEditReserve(homePage)];
+  const tray = homeTrayRect();
+  if (tray) out.push(tray);
   for (const other in homeRects) {
     if (other !== id) out.push(homeRects[other]);
   }
@@ -5703,6 +5732,11 @@ function homeGlideFrom(el, seen) {
   const now = el.getBoundingClientRect();
   const dx = seen.left - now.left;
   const dy = seen.top - now.top;
+  // The edit boxes go where the piece IS, now, before the glide puts it
+  // back where it was seen: a refused drop otherwise left its box at the
+  // drop spot (off the page, over a neighbour) until the re-lay after the
+  // glide, and with reduced motion, which has no glide, for good.
+  if (homeEditing) placeHomeBoxes();
   if (reduce || (Math.abs(dx) < 1 && Math.abs(dy) < 1)) { el.style.transition = ''; return; }
   el.style.transform = 'translate(' + dx + 'px, ' + dy + 'px)';
   void el.offsetWidth;   // the start of the glide is this frame's box

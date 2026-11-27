@@ -53,7 +53,7 @@ const BG = opt('bg', 'cloud-peaks');
 const SIZES = [[1536, 864], [1920, 1080]];
 const THEMES = ['dark', 'light'];
 
-if (!/^[a-z0-9-]+$/.test(BG) || !fs.existsSync(path.join(APP, 'assets', 'backgrounds', BG + '.jpg'))) {
+if (require.main === module && (!/^[a-z0-9-]+$/.test(BG) || !fs.existsSync(path.join(APP, 'assets', 'backgrounds', BG + '.jpg')))) {
   console.log('look-shots: 0 passed, 1 failed  (no picture assets/backgrounds/' + BG + '.jpg)');
   process.exit(1);
 }
@@ -123,7 +123,10 @@ async function capture(cdp) {
   return Buffer.from(m.result.data, 'base64');
 }
 
-run('look-shots', async ({ check, launch, say, profileDir }) => {
+// The PNG and capture pieces, for home-customize-e2e.js's pictures; required, this file takes none.
+module.exports = { pngDecode, lum, regionDiff, spread, capture };
+
+if (require.main === module) run('look-shots', async ({ check, launch, say, profileDir }) => {
   fs.mkdirSync(SHOTS, { recursive: true });
   const lookDir = fs.mkdtempSync(path.join(os.tmpdir(), 'quartz-look-shots-sync-'));
   say('pictures to ' + SHOTS + '; picture assets/backgrounds/' + BG + '.jpg; LOOK_SYNC_DIR ' + lookDir);
