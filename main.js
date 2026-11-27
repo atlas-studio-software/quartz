@@ -436,8 +436,15 @@ const stocks = stocksModule.create({
   ipcMain,
   safeStorage: require('electron').safeStorage,
   keyLog: keyStoreLog,
+  /* The one-time Finnhub cache clean-up's outcome (stocks.js cleanCacheOnce). Never the key. */
+  cacheLog: (line) => { if (qlog) qlog.log.line('[stocks] ' + line); else console.log('[stocks] ' + line); },
   isChromeSender: (event) => isChromeSender(event),
   isBundledPage: (url) => isBundledPageUrl(url),
+  /* Only a TEST profile may point the socket elsewhere (finnhub-cache-e2e.js), so a live Quartz
+     always opens Finnhub's own. */
+  wsBase: process.argv.includes('--test-profile') && process.env.QUARTZ_FINNHUB_WS
+    ? process.env.QUARTZ_FINNHUB_WS
+    : undefined,
 });
 
 /**

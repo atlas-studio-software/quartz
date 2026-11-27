@@ -7115,7 +7115,16 @@
     if (stkState && stkState.error) field.appendChild(el('p', 'set-note set-stocks-error', stkState.error));
     keyAtRestNotes(field, stkState, 'set-stocks');
 
+    if (stkState && stkState.cacheCleanup && stkState.cacheCleanup.state === 'failed') {
+      field.appendChild(el('p', 'set-note set-stocks-cache', 'Finnhub’s old answers could not be cleared from the cache' +
+        (stkState.cacheCleanup.reason ? ' (' + stkState.cacheCleanup.reason + ')' : '') + '. Quartz tries again at the next start.'));
+    }
+
     field.appendChild(el('p', 'set-hint', stocksHint(stkState)));
+    /* What Finnhub's free plan allows and whose terms apply. Reviewed wording: keep it word for
+       word (tests/stocks-test.js holds it to that). */
+    field.appendChild(el('p', 'set-hint set-stocks-terms',
+      "Finnhub's free plan is for personal, non-business use. Your key and the data are under Finnhub's terms (finnhub.io)."));
   }
 
   /**

@@ -11,6 +11,12 @@
  * - A paid key: the candle answers and the series reaches the push; historyPath is 'finnhub'.
  * - The sources: no Yahoo host, no faked User-Agent in stocks.js; the new tab page shows the exact
  *   note "No price history on Finnhub's free plan." in the chart area when history is refused.
+ * - The key on the wire: every REST request has cache: no-store and the key in X-Finnhub-Token, no URL
+ *   carries token= or the key; the socket keeps ?token= (and only a given wsBase moves it).
+ * - The cache clean-up: clearData({ dataTypes: [cache], origins: [https://finnhub.io] }) at startup, exactly
+ *   once per profile (marked in stocks.json only once it resolved; a failure is said and retried at the next
+ *   start; the marker write keeps the rest of stocks.json); never a whole-cache wipe.
+ * - Settings carries the Finnhub terms hint word for word; README the reviewed Finnhub line.
  * Last line: "stocks: N passed, M failed".
  */
 const fs = require('fs');
@@ -33,7 +39,7 @@ function session(answer) {
   const repeats = [];
   const fetchFn = async (url, opts) => {
     const u = new URL(url);
-    requests.push({ host: u.hostname, path: u.pathname, headers: (opts && opts.headers) || null });
+    requests.push({ url: String(url), host: u.hostname, path: u.pathname, headers: (opts && opts.headers) || null, cache: opts ? opts.cache : undefined });
     const r = answer(u);
     return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.json };
   };
@@ -140,17 +146,175 @@ const candles = (rs) => rs.filter((r) => r.path === '/api/v1/stock/candle');
     s.st.stop();
   }
 
+  /* ---- 5. the key on the wire: a header on REST, never the URL; no-store on every REST call ---- */
+  {
+    const t0 = 1764081000;
+    const s = session((u) => (u.pathname === '/api/v1/stock/candle' ? { status: 200, json: { s: 'ok', t: [t0], c: [10] } }
+      : u.pathname === '/api/v1/quote' ? { status: 200, json: quoteJson(10) } : { status: 404, json: null }));
+    const KEY = 'wirekey0001';
+    s.st.setKey(KEY);
+    s.st.subscribe(s.page);
+    await s.round();
+    s.st.handleGuestLine(s.page, 'newtab:stocks {"action":"refresh"}');
+    await s.round();
+    s.st.setKey('wirekey0002');
+    await s.round();
+    const rest = s.requests;
+    const quotesN = rest.filter((r) => r.path === '/api/v1/quote').length;
+    check(rest.length > 0 && quotesN > 0 && candles(rest).length > 0, 'wire: quotes and candles were asked (the checks below are not vacuous)', { all: rest.length, quotes: quotesN, candles: candles(rest).length });
+    check(rest.every((r) => !/token=/i.test(r.url)), 'wire: no REST URL carries token=', rest.filter((r) => /token=/i.test(r.url)).map((r) => r.path));
+    check(rest.every((r) => !r.url.includes('wirekey')), 'wire: no REST URL carries the key in any form');
+    check(rest.every((r) => r.cache === 'no-store'), 'wire: every REST request has cache: no-store', [...new Set(rest.map((r) => String(r.cache)))]);
+    const hdr = (r) => (r.headers && r.headers['X-Finnhub-Token']) || '';
+    check(rest.every((r) => hdr(r) === 'wirekey0001' || hdr(r) === 'wirekey0002'), 'wire: every REST request sends the key in X-Finnhub-Token', rest.map(hdr).map((h) => h ? h.slice(0, 4) + '..' : '(none)'));
+    const firstNew = rest.findIndex((r) => hdr(r) === 'wirekey0002');
+    check(firstNew > 0 && rest.slice(firstNew).every((r) => hdr(r) === 'wirekey0002'), 'wire: after a new key, every request sends the new key');
+    check(rest.every((r) => r.headers && Object.keys(r.headers).length === 1), 'wire: the header is the only one stocks.js sets', rest.map((r) => Object.keys(r.headers || {})));
+    s.st.stop();
+
+    const init = stocksMod.restInit('k1', 'SIG');
+    check(init.cache === 'no-store' && init.headers['X-Finnhub-Token'] === 'k1' && init.signal === 'SIG', 'restInit: no-store, the key header and the signal', init);
+  }
+  /* The socket keeps ?token= (Finnhub's websocket takes nothing else), and only a given wsBase moves it. */
+  {
+    const opened = [];
+    const mk = (extra) => stocksMod.create(Object.assign({
+      netFetch: async () => ({ ok: true, status: 200, json: async () => quoteJson(1) }),
+      openSocket: (url) => { opened.push(url); return null; },
+      safeStorage: { isEncryptionAvailable: () => false }, keyLog: () => {}, log: () => {},
+      setTimer: () => 0, clearTimer: () => {}, setRepeat: () => 1, clearRepeat: () => {},
+    }, extra || {}));
+    const page = { id: 7, isDestroyed: () => false, once: () => {}, executeJavaScript: () => Promise.resolve() };
+    const a = mk();
+    a.setKey('sockkey01');
+    a.subscribe(page);
+    a.stop();
+    const b = mk({ wsBase: 'ws://127.0.0.1:9' });
+    b.setKey('sockkey02');
+    b.subscribe(page);
+    b.stop();
+    check(opened[0] === 'wss://ws.finnhub.io?token=sockkey01', 'socket: wss://ws.finnhub.io?token=KEY, as before', opened[0] ? opened[0].replace(/token=.*/, 'token=..') : opened);
+    check(opened[1] === 'ws://127.0.0.1:9?token=sockkey02', 'socket: a given wsBase (test profiles only, main.js) replaces the host', opened[1] ? opened[1].replace(/token=.*/, 'token=..') : opened);
+  }
+
+  /* ---- 6. the one-time cache clean-up: finnhub.io only, once per profile ---- */
+  {
+    const os = require('os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stocks-test-'));
+    const file = path.join(dir, 'stocks.json');
+    const readStore = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return null; } };
+    const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+    const calls = [];
+    const logs = [];
+    let behave = 'ok';
+    const sess = { defaultSession: { clearData: (opts) => {
+      calls.push(JSON.parse(JSON.stringify(opts)));
+      return behave === 'ok' ? Promise.resolve() : Promise.reject(new Error('disk cache busy'));
+    } } };
+    const app = { getPath: () => dir, whenReady: () => Promise.resolve(), on: () => {} };
+    const mk = (extra) => stocksMod.create(Object.assign({
+      app, session: sess, netFetch: async () => ({ ok: false, status: 0 }), openSocket: () => null,
+      safeStorage: { isEncryptionAvailable: () => false }, keyLog: () => {}, log: () => {}, cacheLog: (l) => logs.push(l),
+      setTimer: () => 0, clearTimer: () => {}, setRepeat: () => 1, clearRepeat: () => {},
+    }, extra || {}));
+    try {
+      // An existing v0.1.2 profile: a key, a custom watchlist, the switch off. No marker yet.
+      fs.writeFileSync(file, JSON.stringify({ enabled: false, finnhubKey: 'oldkey0001', symbols: ['MSFT', 'AMD'], selected: 'AMD' }));
+
+      // A failing clear: said, not marked, tried again at the next start.
+      behave = 'fail';
+      const f1 = mk();
+      await flush();
+      check(calls.length === 1, 'clean-up: runs at startup (after whenReady), once', calls.length);
+      check(!(readStore() || {}).finnhubCacheCleanup, 'clean-up: a failed clear is NOT marked done', readStore());
+      const d1 = f1.describe().cacheCleanup || {};
+      check(d1.state === 'failed' && /disk cache busy/.test(d1.reason), 'clean-up: describe() says it failed, with the reason (for Settings)', d1);
+      check(logs.some((l) => /clean-up failed: disk cache busy; tried again at the next start/.test(l)), 'clean-up: the failure is a quartz.log line', logs);
+      f1.stop();
+
+      // The next start: it succeeds and is marked.
+      behave = 'ok';
+      const s1 = mk();
+      await flush();
+      check(calls.length === 2, 'clean-up: the next start tries again', calls.length);
+      const want = JSON.stringify({ dataTypes: ['cache'], origins: ['https://finnhub.io'] });
+      check(calls.every((c) => JSON.stringify(c) === want), 'clean-up: every call is clearData({ dataTypes: [cache], origins: [https://finnhub.io] }) and nothing wider', calls);
+      check(calls.every((c) => Array.isArray(c.origins) && c.origins.length === 1 && !('excludeOrigins' in c)), 'clean-up: never a whole-cache wipe (origins always given, one origin)');
+      const after = readStore() || {};
+      check(after.finnhubCacheCleanup === stocksMod.CACHE_CLEANUP_VERSION, 'clean-up: stocks.json is marked once it resolved', after);
+      check(after.enabled === false && JSON.stringify(after.symbols) === '["MSFT","AMD"]' && after.selected === 'AMD' && after.finnhubKey === 'oldkey0001',
+        'clean-up: the marker write keeps the switch, the watchlist, the selection and the key', Object.assign({}, after, { finnhubKey: after.finnhubKey ? '(kept)' : '(lost)' }));
+      check((s1.describe().cacheCleanup || {}).state === 'done', 'clean-up: describe() says done');
+      check(logs.some((l) => /clean-up done \(https:\/\/finnhub\.io only\)/.test(l)), 'clean-up: success is a quartz.log line', logs);
+      check(!logs.some((l) => /oldkey/.test(l)), 'clean-up: no log line carries the key');
+      check(await s1.cleanCacheOnce() === 'done-before' && calls.length === 2, 'clean-up: asked again in the same session, it does nothing', calls.length);
+      s1.setKey('newkey0002');
+      check((readStore() || {}).finnhubCacheCleanup === stocksMod.CACHE_CLEANUP_VERSION, 'clean-up: a later save (setKey) keeps the marker', readStore());
+      s1.stop();
+
+      // Every later start: never again.
+      const s2 = mk();
+      await flush();
+      const s3 = mk();
+      await flush();
+      check(calls.length === 2, 'clean-up: two more starts do not clear again (exactly once per profile)', calls.length);
+      s2.stop(); s3.stop();
+
+      // A fresh profile (no stocks.json): it runs once and leaves a marked file.
+      fs.rmSync(file, { force: true });
+      const before = calls.length;
+      const n1 = mk();
+      await flush();
+      const n2 = mk();
+      await flush();
+      check(calls.length === before + 1 && (readStore() || {}).finnhubCacheCleanup === 1, 'clean-up: a fresh profile clears once, then is marked', { calls: calls.length - before, store: readStore() });
+      n1.stop(); n2.stop();
+
+      // Two asks at once in one session share one clear.
+      fs.rmSync(file, { force: true });
+      const c0 = calls.length;
+      const solo = mk({ app: { getPath: () => dir, on: () => {} } });   // no whenReady: only the explicit calls
+      const both = await Promise.all([solo.cleanCacheOnce(), solo.cleanCacheOnce()]);
+      check(calls.length === c0 + 1 && both[0] === 'cleared' && both[1] === 'cleared', 'clean-up: two concurrent asks make one clearData call', { calls: calls.length - c0, both });
+      solo.stop();
+
+      // No session.clearData at all: said, not marked.
+      fs.rmSync(file, { force: true });
+      logs.length = 0;
+      const bare = mk({ session: { defaultSession: {} } });
+      await flush();
+      check((bare.describe().cacheCleanup || {}).state === 'failed' && !(readStore() || {}).finnhubCacheCleanup, 'clean-up: without session.clearData it says so and is not marked', bare.describe().cacheCleanup);
+      check(logs.some((l) => /not run: this build has no session\.clearData/.test(l)), 'clean-up: that is a quartz.log line too', logs);
+      bare.stop();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   /* ---- 4. the sources ---- */
   const src = fs.readFileSync(path.join(ROOT, 'stocks.js'), 'utf8');
   check(!/yahoo/i.test(src), 'stocks.js names no yahoo host or path');
   check(!/user-agent/i.test(src), 'stocks.js sets no User-Agent');
-  check(!/https?:\/\/(?!finnhub\.io\/)[a-z0-9.-]+/i.test(src.replace(/wss:\/\/ws\.finnhub\.io/g, '')), 'stocks.js has no URL but Finnhub\'s');
+  check(!/https?:\/\/(?!finnhub\.io(?![a-z0-9.-]))[a-z0-9.-]+/i.test(src.replace(/wss:\/\/ws\.finnhub\.io/g, '')), 'stocks.js has no URL but Finnhub\'s');
   check(stocksMod.parseYahooChart === undefined, 'the Yahoo parser is gone from the exports');
   const nt = fs.readFileSync(path.join(ROOT, 'newtab.js'), 'utf8');
   check(nt.includes('"No price history on Finnhub\'s free plan."'), 'newtab.js carries the exact note');
   check(/historyPath === 'denied'/.test(nt), 'newtab.js shows it when historyPath is denied');
   check(/if \(historyRefused\(\)\) \{ big\.geo = null; big\.read\.textContent = NO_HISTORY_PLAN; return; \}/.test(nt), 'the big chart shows the note instead of drawing');
   check(/emptyEl\.hidden = refused \? \(clearChart\(canvasEl\), false\) : drawChart\(/.test(nt), 'the tile chart shows the note instead of drawing');
+  check(!/[?&]token=\$\{/.test(src.replace(/`\$\{wsBase\}\?token=\$\{encodeURIComponent\(store\.finnhubKey\)\}`/, '')), 'stocks.js builds token= only into the websocket URL');
+  check(/sess\.clearData\(\{ dataTypes: CACHE_CLEANUP_OPTIONS\.dataTypes\.slice\(\), origins: CACHE_CLEANUP_OPTIONS\.origins\.slice\(\) \}\)/.test(src) && (src.match(/\.clearData\(/g) || []).length === 1,
+    'stocks.js has one clearData call, always with the finnhub.io origins');
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+  check(/wsBase: process\.argv\.includes\('--test-profile'\) && process\.env\.QUARTZ_FINNHUB_WS/.test(mainSrc), 'main.js honours QUARTZ_FINNHUB_WS for test profiles only');
+  const setSrc = fs.readFileSync(path.join(ROOT, 'settings.js'), 'utf8');
+  const TERMS = "Finnhub's free plan is for personal, non-business use. Your key and the data are under Finnhub's terms (finnhub.io).";
+  check(setSrc.includes('"' + TERMS + '"'), 'Settings carries the Finnhub terms hint word for word');
+  check(/'set-hint set-stocks-terms',\s*\n\s*"Finnhub's free plan/.test(setSrc), 'the terms hint is a set-hint line in the Finnhub key field');
+  check(!/only this PC|local only/i.test(setSrc), 'settings.js never says "only this PC" or "local only"');
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').replace(/\r\n/g, '\n').replace(/\n\s+/g, ' ');
+  check(readme.includes("Finnhub (live stock prices; it gets the ticker symbols and your key, and sees your IP address; Finnhub's terms say it may keep these requests in its logs)"),
+    'README\'s privacy list carries the Finnhub line with the reviewed phrases');
   for (const f of ['main.js', 'preload.js', 'settings.js', 'newtab.js', 'newtab.html', 'index.html']) {
     check(!/yahoo/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8')), f + ' names no yahoo host');
   }

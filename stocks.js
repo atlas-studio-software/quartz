@@ -61,6 +61,18 @@
  *             the day's numbers (/quote, the socket) are unaffected. Finnhub
  *             is the only market-data service this module talks to.
  *
+ * THE KEY ON THE WIRE, AND THE HTTP CACHE. Every REST call sends the key in
+ * the X-Finnhub-Token header, never in the URL, and goes out with
+ * cache: 'no-store' (net.fetch maps it to Chromium's LOAD_DISABLE_CACHE: the
+ * answer is neither read from nor written to the profile's disk cache). Only
+ * the websocket keeps ?token=, because Finnhub's socket takes nothing else;
+ * a websocket is never in the HTTP cache. Builds before this one put the key
+ * in the REST URLs, which the cache keys entries by, so once per profile, at
+ * startup, cleanCacheOnce() asks the default session to clear its cache for
+ * https://finnhub.io and nothing else (session.clearData with origins), and
+ * stocks.json remembers it (finnhubCacheCleanup). A failure is said in
+ * quartz.log and in Settings, and is tried again at the next start.
+ *
  * THE CALL BUDGET. The free tier is 60 REST calls a minute. `createBudget`
  * is a plain token bucket over a 60 s window and every REST call goes through
  * it — a call that cannot afford a token is skipped, not queued, because a
@@ -88,7 +100,8 @@ const MAX_SYMBOLS = 8;
 
 /* --- endpoints ----------------------------------------------------------- */
 
-const FINNHUB_REST = 'https://finnhub.io/api/v1';
+const FINNHUB_ORIGIN = 'https://finnhub.io';
+const FINNHUB_REST = FINNHUB_ORIGIN + '/api/v1';
 const FINNHUB_WS = 'wss://ws.finnhub.io';
 
 /* --- timings ------------------------------------------------------------- */
@@ -121,6 +134,21 @@ const SPARK_POINTS = 40;
 
 /** A network call that has not answered in this long is a failed call. */
 const FETCH_TIMEOUT_MS = 8000;
+
+/** stocks.json's finnhubCacheCleanup once the one-time cache clean-up has run. A later
+    clean-up of the same kind would bump it. */
+const CACHE_CLEANUP_VERSION = 1;
+
+/** What the clean-up asks of the default session: its HTTP cache, for Finnhub's REST origin only. */
+const CACHE_CLEANUP_OPTIONS = Object.freeze({ dataTypes: Object.freeze(['cache']), origins: Object.freeze([FINNHUB_ORIGIN]) });
+
+/**
+ * The options for one Finnhub REST fetch: the key in the X-Finnhub-Token header (never the URL)
+ * and cache: 'no-store', so the answer never reaches the profile's HTTP cache.
+ */
+function restInit(key, signal) {
+  return { cache: 'no-store', headers: { 'X-Finnhub-Token': String(key || '') }, signal };
+}
 
 /* ------------------------------------------------------------------------ */
 /* Pure helpers — every one of these is what the harness exercises.          */
@@ -401,6 +429,10 @@ function create(deps) {
   const clearRepeat = d.clearRepeat || ((t) => clearInterval(t));
   const now = d.now || (() => Date.now());
   const isBundledPage = typeof d.isBundledPage === 'function' ? d.isBundledPage : () => false;
+  /* Only a TEST profile passes this (main.js, QUARTZ_FINNHUB_WS): a live Quartz always opens Finnhub's own socket. */
+  const wsBase = typeof d.wsBase === 'string' && d.wsBase ? d.wsBase : FINNHUB_WS;
+  /* quartz.log for the cache clean-up's outcome (never a URL with a key, never the key). */
+  const cacheLog = typeof d.cacheLog === 'function' ? d.cacheLog : (line) => log(line);
   /* Quiet by default. --stocks-log turns it on, and NOTHING it prints may
      contain the key: every call site below passes a URL that has already had
      its token stripped, or no URL at all. */
@@ -423,6 +455,7 @@ function create(deps) {
     finnhubKey: '',
     symbols: DEFAULT_SYMBOLS.slice(),
     selected: DEFAULT_SYMBOLS[0],
+    finnhubCacheCleanup: 0,
   };
   let storeLoaded = false;
 
@@ -453,6 +486,7 @@ function create(deps) {
     const selected = normalizeSymbol(json.selected);
     if (selected && store.symbols.indexOf(selected) >= 0) store.selected = selected;
     else store.selected = store.symbols[0] || '';
+    if (Number.isInteger(json.finnhubCacheCleanup) && json.finnhubCacheCleanup > 0) store.finnhubCacheCleanup = json.finnhubCacheCleanup;
     if (migrate.rewrite) saveStore();
     return store;
   }
@@ -469,7 +503,7 @@ function create(deps) {
       }, secret.fields(), {
         symbols: store.symbols,
         selected: store.selected,
-      }), null, 2), { encoding: 'utf8', mode: 0o600 });
+      }, store.finnhubCacheCleanup ? { finnhubCacheCleanup: store.finnhubCacheCleanup } : {}), null, 2), { encoding: 'utf8', mode: 0o600 });
       secret.wrote(true);
       return true;
     } catch (err) {
@@ -533,7 +567,7 @@ function create(deps) {
    * because every caller's failure path is the same: leave the last value up
    * and mark it stale.
    *
-   * `label` is what gets logged. The URL never is: it carries the token.
+   * `label` is what gets logged; the URL is not (the key travels in a header, see restInit).
    * `quiet(status)`, when given and true, leaves an HTTP refusal to the
    * caller to report (once), instead of a line here.
    */
@@ -545,9 +579,7 @@ function create(deps) {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = controller ? setTimer(() => controller.abort(), FETCH_TIMEOUT_MS) : null;
     try {
-      const res = await fetchFn(url, {
-        signal: controller ? controller.signal : undefined,
-      });
+      const res = await fetchFn(url, restInit(store.finnhubKey, controller ? controller.signal : undefined));
       if (timer) clearTimer(timer);
       offline = false;
       if (!res || !res.ok) {
@@ -591,8 +623,7 @@ function create(deps) {
   /* --- REST: the day's numbers ---------------------------------------- */
 
   async function fetchQuote(symbol) {
-    const url = `${FINNHUB_REST}/quote?symbol=${encodeURIComponent(symbol)}` +
-      `&token=${encodeURIComponent(store.finnhubKey)}`;
+    const url = `${FINNHUB_REST}/quote?symbol=${encodeURIComponent(symbol)}`;
     const res = await getJson(url, 'quote ' + symbol);
     if (!res.ok) {
       /* A refused key on /quote is the key itself: every free key may quote. */
@@ -622,7 +653,7 @@ function create(deps) {
     const to = Math.floor(now() / 1000);
     const from = to - 60 * 60 * 24;            // a day back: enough for 1-minute
     const url = `${FINNHUB_REST}/stock/candle?symbol=${encodeURIComponent(symbol)}` +
-      `&resolution=1&from=${from}&to=${to}&token=${encodeURIComponent(store.finnhubKey)}`;
+      `&resolution=1&from=${from}&to=${to}`;
     const res = await getJson(url, 'candle ' + symbol, isKeyRejection);
     if (res.ok) {
       /* 200 with no_data: the endpoint works, this symbol has no bars. */
@@ -735,7 +766,7 @@ function create(deps) {
 
   function startSocket() {
     if (socket || socketTimer || !hasKey() || keyInBackoff() || !subscribers.size) return;
-    const url = `${FINNHUB_WS}?token=${encodeURIComponent(store.finnhubKey)}`;
+    const url = `${wsBase}?token=${encodeURIComponent(store.finnhubKey)}`;
     let ws;
     try { ws = openSocket(url); } catch { ws = null; }
     if (!ws) { socketState = 'down'; return; }
@@ -898,6 +929,7 @@ function create(deps) {
       historyPath,
       market: marketState(now()),
       socket: socketState,
+      cacheCleanup: cacheCleanupState(),
     };
   }
 
@@ -1077,6 +1109,65 @@ function create(deps) {
     });
   }
 
+  /* --- the one-time HTTP cache clean-up -------------------------------- */
+
+  /* '' until tried this session; then 'cleared' | 'failed' | 'unavailable', with the reason. */
+  let cleanupOutcome = '';
+  let cleanupReason = '';
+  let cleanupRun = null;
+
+  /** { state: 'done' | 'pending' | 'failed', reason } for Settings. Never a URL, never the key. */
+  function cacheCleanupState() {
+    if (store.finnhubCacheCleanup >= CACHE_CLEANUP_VERSION) return { state: 'done', reason: '' };
+    if (cleanupOutcome === 'failed' || cleanupOutcome === 'unavailable') return { state: 'failed', reason: cleanupReason };
+    return { state: 'pending', reason: '' };
+  }
+
+  function defaultSession() {
+    if (d.session) return d.session.defaultSession || null;
+    try {
+      const { session } = require('electron');
+      return (session && session.defaultSession) || null;
+    } catch { return null; }
+  }
+
+  /**
+   * Once per profile: clear the default session's HTTP cache for https://finnhub.io only (older
+   * builds' REST answers are keyed by URLs that held the key). Never the whole cache. Resolves the
+   * outcome: 'done-before' | 'cleared' | 'cleared-unsaved' | 'failed' | 'unavailable'. Only a
+   * clear that resolved is marked done; anything else is said and tried again at the next start.
+   */
+  function cleanCacheOnce() {
+    if (cleanupRun) return cleanupRun;
+    loadStore();
+    if (store.finnhubCacheCleanup >= CACHE_CLEANUP_VERSION) return Promise.resolve('done-before');
+    cleanupRun = (async () => {
+      const sess = defaultSession();
+      if (!sess || typeof sess.clearData !== 'function') {
+        cleanupOutcome = 'unavailable';
+        cleanupReason = 'this build has no session.clearData';
+        cacheLog('finnhub cache clean-up not run: ' + cleanupReason + '; tried again at the next start');
+        return 'unavailable';
+      }
+      try {
+        await sess.clearData({ dataTypes: CACHE_CLEANUP_OPTIONS.dataTypes.slice(), origins: CACHE_CLEANUP_OPTIONS.origins.slice() });
+      } catch (err) {
+        cleanupOutcome = 'failed';
+        cleanupReason = String((err && err.message) || err || 'unknown error').slice(0, 160);
+        cacheLog('finnhub cache clean-up failed: ' + cleanupReason + '; tried again at the next start');
+        return 'failed';
+      }
+      store.finnhubCacheCleanup = CACHE_CLEANUP_VERSION;
+      cleanupOutcome = 'cleared';
+      const saved = saveStore();
+      cacheLog('finnhub cache clean-up done (https://finnhub.io only)' + (saved ? '' : '; stocks.json could not be written, so it runs again at the next start'));
+      return saved ? 'cleared' : 'cleared-unsaved';
+    })();
+    const run = cleanupRun;
+    run.then(() => { if (cleanupRun === run) cleanupRun = null; });
+    return run;
+  }
+
   /* --- the Settings pane's side ---------------------------------------- */
 
   function setKey(raw) {
@@ -1141,6 +1232,13 @@ function create(deps) {
 
   loadStore();
 
+  /* The clean-up needs the session, so it waits for ready; it never blocks startup. */
+  if (electronApp && typeof electronApp.whenReady === 'function') {
+    Promise.resolve().then(() => electronApp.whenReady()).then(() => cleanCacheOnce()).catch((err) => {
+      cacheLog('finnhub cache clean-up skipped: ' + ((err && err.message) || 'unknown error'));
+    });
+  }
+
   if (electronApp && typeof electronApp.on === 'function') {
     electronApp.on('web-contents-created', (_event, contents) => {
       try {
@@ -1161,6 +1259,7 @@ function create(deps) {
     handleGuestLine,
     watchGuest,
     registerIpc,
+    cleanCacheOnce,
     /* For the harness, and for a doctor line later. */
     budget,
     state: () => ({
@@ -1190,6 +1289,10 @@ module.exports = {
   isKeyRejection,
   sparkOf,
   extendSeries,
+  restInit,
+  CACHE_CLEANUP_VERSION,
+  CACHE_CLEANUP_OPTIONS,
+  FINNHUB_ORIGIN,
   DEFAULT_SYMBOLS,
   MAX_SYMBOLS,
   BUDGET_CALLS,

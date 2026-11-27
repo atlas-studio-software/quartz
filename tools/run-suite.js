@@ -172,7 +172,8 @@ const TESTS = [
   // then a fresh load, app.js's `newtab:markets` line, and the heights and lines per size read off newtab.css.
   { name: 'markets-size', file: 'tests/markets-size-test.js' },
   // Markets' data (stocks.js): Finnhub only, no request to any yahoo host; a free key's refused history is
-  // asked once per key, said once, and the chart area says "No price history on Finnhub's free plan."
+  // asked once per key, said once, and the chart area says "No price history on Finnhub's free plan." Every REST
+  // call is no-store with the key in X-Finnhub-Token (never token= in the URL); the finnhub.io cache clean-up runs once.
   { name: 'stocks', file: 'tests/stocks-test.js' },
   // A 12-symbol Markets card at L (uncapped, 204 + 32 x 12) in a 1536x864 window: the head, the last line, the +
   // and the foot, then Customize mode's x and S / M / L, each reached with the wheel, whole, uncovered, unclipped.
@@ -280,6 +281,10 @@ const TESTS = [
   // The results page's Brave proxy pictures are asked for again on a second load and are not in the profile's
   // Cache_Data after a graceful quit, while a plain page's picture on the same host is (the control).
   { name: 'imgcache-e2e', file: 'imgcache-e2e.js', e2e: true },
+  // Markets' Finnhub REST answers (no-store, the key in a header) are not in the profile's Cache_Data after a
+  // graceful quit, and a profile from before that has its cached finnhub.io entries cleared once at start
+  // (another host's cached page stays: the control).
+  { name: 'finnhub-cache-e2e', file: 'finnhub-cache-e2e.js', e2e: true },
   // Quartz's own results page against a mock Brave API and a mock Anthropic API: web, news, video,
   // Images and the AI answer. Run with no --cert here, so its pictures fail fast and Brave is never asked.
   { name: 'search-page-e2e', file: 'search-page-e2e.js', e2e: true },
