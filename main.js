@@ -2868,6 +2868,8 @@ try { WatchPreview = require('./watch/preview'); } catch (err) { WatchPreview = 
    request header, added inside the client-hint fix's listener below (imgcache.js says why it is
    a request header and not onHeadersReceived, which the ad blocker owns). */
 const ImgCache = require('./imgcache');
+/* Log lines name a request's host, never its URL (a query string can carry a key). */
+const { safeHost } = require('./safehost');
 
 /*
  * The other half of the Chrome-only User-Agent (see chromeOnlyUserAgent()).
@@ -2933,7 +2935,8 @@ function installClientHintFix(sess) {
         // Only a results-page picture from imgs.search.brave.com changes; never throws.
         sendHeaders = ImgCache.noStoreHeaders(details, requestHeaders, isBundledPageUrl);
       } catch (err) {
-        console.error('[ua] client-hint rewrite skipped for', (details && details.url) || '?', '-', (err && err.message) || err);
+        // The host only: a full URL can carry a key in its query string (safehost.js).
+        console.error('[ua] client-hint rewrite skipped for', safeHost(details && details.url), '-', (err && err.message) || err);
         return callback({ requestHeaders: (details && details.requestHeaders) || {} });
       }
       callback({ requestHeaders: sendHeaders });

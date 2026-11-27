@@ -69,6 +69,8 @@ const TESTS = [
   { name: 'bravesearch', file: 'bravesearch-harness.js' },
   // The results page's pictures from Brave's image proxy skip the HTTP disk cache (imgcache.js, composed into main.js's one onBeforeSendHeaders).
   { name: 'imgcache', file: 'imgcache-harness.js' },
+  // A log line names a request's host, never its URL (safehost.js; main.js's client-hint catch uses it).
+  { name: 'safehost', file: 'tests/safehost-test.js' },
   // An omnibox Enter before the tab strip exists waits for it (app.js navigateActiveTab; the bravesearch-e2e CI flake).
   { name: 'omnibox-early', file: 'tests/omnibox-early-test.js' },
   { name: 'claudeanswer', file: 'claudeanswer-harness.js' },
