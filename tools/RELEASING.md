@@ -1,7 +1,7 @@
 # Cutting a Quartz release
 
 Quartz's in-app updater (`updater.js`) offers whatever GitHub calls the **latest release** of
-`Owen-Silva/quartz`. A release is a tag named `v<version>` (the `version` in `package.json`) on the
+`atlas-studio-software/quartz`. A release is a tag named `v<version>` (the `version` in `package.json`) on the
 default branch, plus a GitHub release for that tag. Drafts and pre-releases are never "latest",
 so the updater never sees them.
 
@@ -43,7 +43,7 @@ so the updater never sees them.
 4. Check what the updater will see:
 
    ```
-   gh api repos/Owen-Silva/quartz/releases/latest --jq .tag_name
+   gh api repos/atlas-studio-software/quartz/releases/latest --jq .tag_name
    ```
 
 Rules that keep updates safe:
@@ -71,6 +71,16 @@ While the studio's autonomy mode is ON or PAUSED, `--send` is refused: a person 
 `quartz-rollback` is held. Only `--send --clone=<dir>` publishes: from a separate clone on master at the commit,
 and only once the installer workflow's draft for that commit carries `Quartz-Setup.exe`. Every
 outward step prints one `AUTONOMY: {...}` line; read its `result`, not the exit code.
+
+The release notes must start with `# Quartz <version>`. `--send` puts them on the draft BEFORE the
+tag is signed: the body is the draft's own install text (from `tools/installer/draft-notes.md`), a
+blank line, then `docs/releases/v<version>.md` exactly as it is at the commit (`git show`, never the
+working tree). Notes already on the draft are replaced from their heading on, so running `--send`
+again never adds a second copy. It sets the body with `gh release edit --notes-file`, reads the draft
+back with `gh api`, and compares the notes part with the file (every `\r` dropped; GitHub may drop one
+final newline, and the gate says so). Any failure up to there stops with no tag pushed and the
+release still a draft. Only then does it sign the tag and publish (`--draft=false --latest`). Without
+`--send` the gate prints the exact body it would set, with its length.
 
 ## Rolling back a release
 
