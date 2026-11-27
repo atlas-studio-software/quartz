@@ -1,4 +1,4 @@
-/* VENDORED from ~/look-sync commit 6e7e729 (look-sync.js).
+/* VENDORED from ~/look-sync commit f4356d6 (look-sync.js).
    Do not edit this copy: change ~/look-sync, run its tests, then `node looksync/vendor.js <commit>`. */
 'use strict';
 /*
@@ -24,6 +24,7 @@
  *   LS.washAlpha(look, desktop, theme)    // v1 tint over the painted desktop (kept for apps not yet on v2)
  *   LS.panelLift(look, theme, samples)    // v2 islands look: one panel's film, the same in every app
  *   LS.frostKind(w, h), LS.liftPoints(x, y, w, h), LS.liftAlpha(samples, dim, theme), LS.FROST, LS.LIFT
+ *   LS.separation(samples, dim, theme), LS.SEPARATE   // v2.3: islands stand out (opt-in, panelLift opts.separate)
  *
  * Errors are never thrown out of the stream: every failure becomes a status
  * with a reason, because each app shows that state in its UI.
@@ -247,6 +248,84 @@ function liftAlpha(samples, dim, theme) {
   return Math.min(LIFT.max, at(n));
 }
 
+// v2.3 (CONTRACT "v2.3: separation"; proto/designs apps-r3/SEPARATION.md 6051417): an island also
+// stands out from the picture under it. P = the median sample (index n/2 darkest first, after the dim); I = P under
+// the brightness-check film. If S = ratio(L(I), L(P)) < target, the island moves AWAY from the picture: in dark a
+// white lift (only where the check left it untouched and L(P) <= splitDark), else the dark film goes on past its
+// stop; in light the #F4F7F8 lift goes on (where it already lifted, or L(P) <= splitLight), else a #0A0C0E shade.
+// The lift/shade never lets the guard sample (the check's own pick) cross the check's text target. If the lift/shade
+// stops short of the target, the film goes on instead when that separates more (fallback); if the film ends at its cap
+// still short, the lift/shade goes on top of it, keeping the best S (second fallback). FROZEN at 6051417.
+const SEPARATE = Object.freeze({
+  target: 1.30, splitDark: 0.039, splitLight: 0.55, step: 0.02, max: 0.16,
+  white: Object.freeze([255, 255, 255]), shade: Object.freeze([10, 12, 14])
+});
+const lumRatio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+
+/**
+ * The separation step for one panel, on top of liftAlpha.
+ *   samples, dim, theme  as liftAlpha
+ * -> { alpha, sep, sepRgb, LP, LI, S }: alpha = the film (dark #0A0C0E, light #F4F7F8) to lay instead of
+ *    liftAlpha's (equal to it, or more); sep = the alpha of sepRgb laid over that (dark white lift, light
+ *    #0A0C0E shade; 0 = none); LP, LI = the luminances of P and of the finished island; S their ratio.
+ *    No usable sample -> { alpha 0, sep 0, LP/LI/S null }. Never throws.
+ */
+function separation(samples, dim, theme) {
+  const light = theme === 'light';
+  const d = typeof dim === 'number' && Number.isFinite(dim) && dim >= 0 && dim <= 1 ? dim : SEED.glass.dark.dim;
+  const ch = v => (typeof v === 'number' && Number.isFinite(v) ? Math.min(255, Math.max(0, v)) : null);
+  const seen = [];
+  if (Array.isArray(samples)) {
+    for (const s of samples) {
+      if (!Array.isArray(s) || s.length < 3) continue;
+      const rgb = [ch(s[0]), ch(s[1]), ch(s[2])];
+      if (rgb.includes(null)) continue;
+      const dimmed = rgb.map(v => v * (1 - d));
+      seen.push({ rgb: dimmed, l: relLum(dimmed) });
+    }
+  }
+  const sepRgb = (light ? SEPARATE.shade : SEPARATE.white).slice();
+  if (!seen.length) return { alpha: 0, sep: 0, sepRgb, LP: null, LI: null, S: null };
+  const asc = seen.slice().sort((p, q) => p.l - q.l);
+  const P = asc[Math.floor(asc.length / 2)].rgb;
+  const guard = (light ? asc : seen.slice().sort((p, q) => q.l - p.l))[Math.floor(seen.length * LIFT.quantile)].rgb;
+  const filmRgb = light ? LIFT.light.rgb : LIFT.rgb;
+  const r2 = v => Math.round(v * 100) / 100;
+  const island = (c, a, k) => filmOver(filmOver(c, a, filmRgb), k, sepRgb);
+  const LP = relLum(P), T = SEPARATE.target;
+  const make = (a, k) => { const LI = relLum(island(P, a, k)); return { alpha: a, sep: k, LI, S: lumRatio(LI, LP) }; };
+  const guardOk = (a, k) => { const g = relLum(island(guard, a, k)); return light ? g >= LIFT.light.target : g <= LIFT.target; };
+  const a0 = liftAlpha(samples, d, theme);
+  let best = make(a0, 0);                                           // (a) the brightness check alone
+  const consider = r => { if (r.S > best.S) best = r; };            // the highest S; a tie keeps the earlier
+  // the lift (dark white) or shade (light) over film a, best or last step, text contrast first
+  const layer = (a, keepBest) => {
+    let k = 0, r = make(a, 0), top = null;
+    while (r.S < T && k < SEPARATE.max - 1e-9) {
+      const next = r2(k + SEPARATE.step);
+      if (!guardOk(a, next)) break;                                 // stop one step before the guard would cross
+      k = next; r = make(a, k);
+      if (!top || r.S > top.S) top = r;
+    }
+    return keepBest ? top : r;
+  };
+  if (best.S < T) {
+    const row1 = a0 === 0 && (light ? LP > SEPARATE.splitLight : LP <= SEPARATE.splitDark);
+    if (row1) consider(layer(a0, false));                           // (b) dark white lift / light shade
+    if (!row1 || best.S < T) {                                      // (c) the film goes on past its stop
+      let a = a0, r = make(a, 0);
+      while (r.S < T && a < LIFT.max - 1e-9) { a = Math.min(LIFT.max, r2(a + LIFT.step)); r = make(a, 0); }
+      consider(r);
+      if (r.S < T && a >= LIFT.max - 1e-9) {                        // (d) at the cap still short: the layer on top
+        const top = layer(a, true);
+        if (top) consider(top);
+      }
+    }
+  }
+  const { alpha, sep, LI, S } = best;
+  return { alpha, sep, sepRgb, LP, LI, S };
+}
+
 /**
  * One panel's film in the theme in effect, with the Settings row.
  *   look     { glass } (or shared()'s { glass: { v } }); theme 'dark' | 'light'
@@ -255,24 +334,32 @@ function liftAlpha(samples, dim, theme) {
  * Check off (dimAuto false): alpha 0; the panel is pure blur over the dimmed picture.
  * film: the neutral to lay at alpha: rgb(10,12,14) in dark, #F4F7F8 in light (LIGHT.md section 4b).
  * An app that has not built its light look yet does not call this in light.
- * -> { alpha, check: 'on'|'off', dim, film, text }. Never throws.
+ * opts.separate === true (v2.3, opt-in): alpha comes from separation() and the result adds
+ *   sep / sepRgb (the layer over the film; 0 = none). Without it the result is exactly v2.1's.
+ * -> { alpha, check: 'on'|'off', dim, film, text[, sep, sepRgb] }. Never throws.
  */
-function panelLift(look, theme, samples) {
+function panelLift(look, theme, samples, opts) {
   const t = theme === 'light' ? 'light' : 'dark';
   let glass = isObj(look) ? look.glass : null;
   if (isObj(glass) && isObj(glass.v) && !isObj(glass[t])) glass = glass.v;   // shared() shape
   const g = isObj(glass) && isObj(glass[t]) ? glass[t] : null;
   const dim = g && num(g.dim, RANGES.dim) ? g.dim : SEED.glass[t].dim;
   const film = (t === 'light' ? LIFT.light.rgb : LIFT.rgb).slice();
+  const sepOn = isObj(opts) && opts.separate === true;
   if (g && g.dimAuto === false) {
-    return { alpha: 0, check: 'off', dim, film, text: 'Brightness check off: Dim ' + a2(dim) + ' only' };
+    const off = { alpha: 0, check: 'off', dim, film, text: 'Brightness check off: Dim ' + a2(dim) + ' only' };
+    if (sepOn) { off.sep = 0; off.sepRgb = (t === 'light' ? SEPARATE.shade : SEPARATE.white).slice(); }
+    return off;
   }
-  const alpha = liftAlpha(samples, dim, t);
+  const sp = sepOn ? separation(samples, dim, t) : null;
+  const alpha = sp ? sp.alpha : liftAlpha(samples, dim, t);
   const did = t === 'light' ? ['lightened', 'dark', 'lighten'] : ['darkened', 'bright', 'darken'];
-  return { alpha, check: 'on', dim, film,
+  const out = { alpha, check: 'on', dim, film,
     text: alpha > 0
       ? 'Brightness check on: Dim ' + a2(dim) + ', ' + did[0] + ' ' + a2(alpha) + ' where the picture is ' + did[1]
       : 'Brightness check on: Dim ' + a2(dim) + ', nothing to ' + did[2] + ' here' };
+  if (sp) { out.sep = sp.sep; out.sepRgb = sp.sepRgb; }
+  return out;
 }
 // ==== pure (browser-safe): end ====
 
@@ -808,5 +895,5 @@ function create(opts) { return new LookSync(opts); }
 module.exports = {
   create, LookSync, read, parse, migrate, writeAtomic, checkValue, checkDesktop,
   washAlpha, defaultDir, SEED, SCHEMA, FILE, FIELDS, RANGES, WASH_CEIL,
-  FROST, LIFT, frostKind, liftPoints, relLum, liftAlpha, panelLift
+  FROST, LIFT, frostKind, liftPoints, relLum, liftAlpha, panelLift, SEPARATE, separation
 };

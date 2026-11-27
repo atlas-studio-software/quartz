@@ -400,6 +400,9 @@ function newTabUrl() {
       // Only when it differs from the default: absent means default.
       const homeParam = homeLayoutParam(all.homeLayout);
       if (homeParam) params.set('home', homeParam);
+      // The Markets card's size, for the same reason: absent means M.
+      const mkParam = marketsSizeParam(all.marketsSize);
+      if (mkParam) params.set('mk', mkParam);
     } catch (err) { /* defaults are fine */ }
   }
   return NEWTAB_URL + '?' + params.toString();
@@ -1014,6 +1017,123 @@ function handleHomeLine(tab, viewEl, text) {
   // also reached every tab through the store listener; this tab is forced so
   // it hears its ack even though that push already carried the layout.
   pushHomeToTab(tab, true, { ack: req.seq, ok: ok, reason: reason });
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* The new-tab Markets card size                                       */
+/* ------------------------------------------------------------------ */
+
+/*
+ * SLICE-START: markets size  (the block below is what tests/markets-size-test.js runs)
+ *
+ * The Home's Markets card comes in three sizes, S / M / L, picked in the
+ * Home's Customize mode. The size is one Settings key, 'marketsSize'
+ * ('s' | 'm' | 'l'; absent or anything else = 'm'), and travels like the
+ * Home layout:
+ *
+ *   - in the first-paint URL as ?mk=s|l when it is not the default M;
+ *   - pushed on dom-ready and after every change, on
+ *     window.__applyMarketsSize(size, meta);
+ *   - asked for by the page with one console line,
+ *     `newtab:markets {"size":"s"|"m"|"l","seq":n}`, which the chrome
+ *     checks, validates (anything but s, m or l means m), stores and ALWAYS
+ *     answers with meta { ack, ok, reason }: the page has already redrawn
+ *     the card and puts it back, saying so, if no answer comes.
+ */
+
+const MARKETS_PREFIX = 'newtab:markets ';
+const MARKETS_SIZES = ['s', 'm', 'l'];
+
+/** The chrome's check of a size: exactly 's', 'm' or 'l'; anything else is 'm'. */
+function marketsSizeOf(value) {
+  return MARKETS_SIZES.indexOf(value) >= 0 ? value : 'm';
+}
+
+/** The stored size, validated; 'm' when Settings cannot be read. */
+function marketsSizeNow() {
+  const settings = window.Settings;
+  try {
+    if (settings && typeof settings.marketsSize === 'function') return marketsSizeOf(settings.marketsSize());
+    if (settings && typeof settings.get === 'function') return marketsSizeOf(settings.get('marketsSize'));
+  } catch (err) { /* unreadable: the default */ }
+  return 'm';
+}
+
+/** The `mk` first-paint param: the size, or '' for the default M. */
+function marketsSizeParam(stored) {
+  const size = marketsSizeOf(stored);
+  return size === 'm' ? '' : size;
+}
+
+/**
+ * Parse one console line into { seq, size }, or null when it is not a
+ * Markets size request or carries no usable seq (it could not be answered,
+ * so it is ignored). Any size that is not 's', 'm' or 'l' reads as 'm'.
+ */
+function parseMarketsLine(text) {
+  if (typeof text !== 'string') return null;
+  const line = text.trim();
+  if (line.indexOf(MARKETS_PREFIX) !== 0) return null;
+  let msg = null;
+  try { msg = JSON.parse(line.slice(MARKETS_PREFIX.length)); } catch (err) { return null; }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return null;
+  const seq = msg.seq;
+  if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 1 || seq > 1e9) return null;
+  return { seq: seq, size: marketsSizeOf(msg.size) };
+}
+
+/* SLICE-END: markets size */
+
+/** Hand the size to one open new-tab guest; `meta` answers one of its requests. */
+function pushMarketsSizeToTab(tab, force, meta) {
+  if (!isViewUsable(tab) || !isNewTabUrl(tab.url)) return;
+  const size = marketsSizeNow();
+  let metaJson = 'null';
+  try { if (meta) metaJson = JSON.stringify(meta); } catch (err) { return; }
+  const payload = JSON.stringify(size);
+  if (force) pushFailed(tab, 'markets-size');
+  if (pushUnchanged(tab, 'markets-size', payload)) return;
+  try {
+    const pending = tab.viewEl.executeJavaScript(
+      'window.__applyMarketsSize && window.__applyMarketsSize(' + payload + ', ' + metaJson + ')'
+    );
+    if (pending && typeof pending.catch === 'function') {
+      pending.catch(() => pushFailed(tab, 'markets-size'));
+    }
+  } catch (err) { pushFailed(tab, 'markets-size'); /* guest went away mid-call */ }
+}
+
+function pushMarketsSizeToAll() {
+  for (const tab of tabs) pushMarketsSizeToTab(tab, false, null);
+}
+
+/**
+ * One console line from one guest, honoured only for a new-tab page whose
+ * viewEl is still the one the listener was attached to (as handleHomeLine).
+ * Returns true when the request was answered.
+ */
+function handleMarketsLine(tab, viewEl, text) {
+  if (!tab || tab.viewEl !== viewEl) return false;
+  if (!isViewUsable(tab) || !isNewTabUrl(tab.url)) return false;
+  const req = parseMarketsLine(text);
+  if (!req) return false;
+  let ok = false;
+  let reason = '';
+  const settings = window.Settings;
+  if (!settings || typeof settings.setMarketsSize !== 'function') {
+    reason = 'Settings did not load, so the Markets size cannot be saved';
+  } else {
+    try {
+      ok = settings.setMarketsSize(req.size) === req.size;
+      if (!ok) reason = 'The size was not saved';
+    } catch (err) {
+      reason = 'The size was not saved (' + ((err && err.message) || err) + ')';
+    }
+  }
+  // The answer, always, forced past the memo: the store listener may already
+  // have carried the new size to this tab, and the page waits for its ack.
+  pushMarketsSizeToTab(tab, true, { ack: req.seq, ok: ok, reason: reason });
   return true;
 }
 
@@ -5199,6 +5319,9 @@ function wireSettings() {
     // re-decided for the pieces now shown (syncStatsSubscription also runs
     // syncIdlePresence), and a piece switched back on is filled at once
     // rather than on its next change. All of these are memoised and gated.
+    // The Markets card's size moved (its Customize control, in any new tab):
+    // every new tab draws the new size. Memoised, so the others cost nothing.
+    if (!Array.isArray(keys) || keys.indexOf('marketsSize') >= 0) pushMarketsSizeToAll();
     if (!Array.isArray(keys) || keys.indexOf('homeLayout') >= 0) {
       pushHomeToAll();
       syncStatsSubscription();
@@ -11995,6 +12118,7 @@ function wireViewEvents(tab) {
     pushThemeToTab(tab, getTheme());
     pushSettingsToTab(tab);
     pushHomeToTab(tab, false, null);  // the Home's layout: which pieces, where
+    pushMarketsSizeToTab(tab, false, null);  // the Markets card's size (S / M / L)
     pushSavedToTab(tab, false);  // the Saved row: the bookmarks list it cannot read
     pushBackgroundToTab(tab);
     pushFrostToTab(tab);  // the islands' glass (frost.js): a reload lost the copies
@@ -12232,6 +12356,12 @@ function wireViewEvents(tab) {
   // answered on window.__applyHomeLayout with the stored layout and an ack.
   viewEl.addEventListener('console-message', (event) => {
     handleHomeLine(tab, viewEl, event && event.message);
+  });
+
+  // ...and to size its Markets card, `newtab:markets {json}`, answered on
+  // window.__applyMarketsSize with the stored size and an ack.
+  viewEl.addEventListener('console-message', (event) => {
+    handleMarketsLine(tab, viewEl, event && event.message);
   });
 
   // The folder browser is the third preload-less page: `files:<verb> {json}`,

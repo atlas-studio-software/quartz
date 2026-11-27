@@ -139,7 +139,7 @@ const geo = { ox: 0, oy: 0, cw: 1000, ch: 500 };
 {
   const fjs = fs.readFileSync(path.join(__dirname, 'frost.js'), 'utf8');
   check(fjs.indexOf("var light = docEl.getAttribute('data-theme') === 'light';") >= 0 &&
-        fjs.indexOf("copy && geo ? filmFromPixels(copy.lum, geo, { x: r.left, y: r.top, w: f.offsetWidth, h: f.offsetHeight }, dim, checkOn, light ? 'light' : 'dark')") >= 0,
+        fjs.indexOf("copy && geo ? liftFromPixels(copy.lum, geo, { x: r.left, y: r.top, w: f.offsetWidth, h: f.offsetHeight }, dim, checkOn, light ? 'light' : 'dark')") >= 0,
     "the theme in effect picks the check: the film in dark, the lift in light");
   check(fjs.indexOf("themeMo.observe(docEl, { attributes: true, attributeFilter: ['data-theme', 'data-check-off'] })") >= 0, 'a theme flip or the check switching re-places the panels');
   const black = { w: 8, h: 8, px: new Uint8ClampedArray(256).map((v, i) => (i % 4 === 3 ? 255 : 0)) };
@@ -153,7 +153,10 @@ const geo = { ox: 0, oy: 0, cw: 1000, ch: 500 };
   check(lift.film.join() === '244,247,248' && /lightened 0\.68/.test(lift.text), 'light: the lift is #F4F7F8 and says so', lift);
   // no still yet (or none): the flat ground, dimmed and lifted (.60 at the seed Dim)
   check(F.FALLBACK_RGB.join() === '44,82,88' && F.fallbackLift(0.2, true) === 0.6 && F.fallbackLift(0.2, false) === 0, 'no still: the flat ground lifts .60 at Dim .20; 0 with the check off', F.fallbackLift(0.2, true));
-  check(fjs.indexOf(": light ? fallbackLift(dim, checkOn) : 0;") >= 0, 'light without the copies takes the fallback lift; dark without them stays 0');
+  check(fjs.indexOf(": light ? fallbackFilm(dim, checkOn) : null;") >= 0 && fjs.indexOf('var a = lift ? lift.alpha : 0;') >= 0,
+    'light without the copies takes the fallback lift; dark without them stays 0');
+  const fb = F.fallbackFilm(0.2, true);
+  check(fb.alpha === 0.6 && fb.sep === 0 && F.fallbackFilm(0.2, false).alpha === 0, 'the fallback ground: lift .60, no separation layer; 0 with the check off', fb);
   const tok = fs.readFileSync(path.join(__dirname, 'tokens.css'), 'utf8');
   const lightTok = tok.slice(tok.indexOf('html[data-theme="light"] {'));
   check(/--island-film-rgb: 244 247 248;/.test(lightTok) && /--island-ground: #2c5258;/.test(lightTok) && /--wash-rgb: 9 10 11;/.test(lightTok),

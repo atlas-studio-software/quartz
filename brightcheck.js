@@ -1,12 +1,24 @@
 /* ============================================================
    brightcheck.js - the islands' brightness check (both themes), as a thin
-   adapter over look-sync's own v2.1 check: liftAlpha / panelLift from the
+   adapter over look-sync's own check: liftAlpha / panelLift from the
    vendored pure block (looksync/look-sync.js in node, window.LookWash from
    looksync/wash.browser.js in a page). Nothing here re-implements the rule,
    so Quartz and every other app give one panel the same film.
 
-     filmFor(samples, dim, checkOn, theme) -> { alpha, film, check, text }
-     alphaFor(samples, dim, theme)         -> alpha (the check on)
+     filmFor(samples, dim, checkOn, theme)
+       -> { alpha, base, sep, sepRgb, separate, film, check, text }
+     alphaFor(samples, dim, theme)         -> the v2.1 check alone (on)
+
+   Separation (look-sync v2.3, CONTRACT "v2.3: separation"): filmFor asks
+   panelLift(look, theme, samples, { separate: true }), so an island also
+   stands out from the picture under it, over dark and pale pictures:
+   `alpha` is the film to lay (the check's, or more), `sep` the alpha of
+   `sepRgb` laid over that film (dark: white, a lift; light: #0A0C0E, a
+   shade; 0 = none). `base` is the v2.1 check alone (= alphaFor). With the
+   check off, sep is 0 too: separation is part of the check and has no
+   switch of its own. panelLift reads the Dim from a look and takes it only
+   inside the shared range (RANGES.dim, .20 to .90, the range Quartz
+   paints); a Dim outside it gets the check alone and `separate` says why.
 
    samples = [[r, g, b], ...] 0..255: the panel's liftPoints read from the
              blurred copy it shows, BEFORE the Dim (full colour, not a grey).
@@ -63,20 +75,58 @@
     try { return LS.liftAlpha(samples, dim, theme === 'light' ? 'light' : 'dark'); } catch (e) { return 0; }
   }
 
+  // Separation is there when the vendored panelLift is v2.3's: it answers sep / sepRgb for
+  // { separate: true }. Asked with the check off, so the probe never runs the rule. The
+  // colours here are look-sync's SEPARATE white / shade, shown only when it did not load.
+  var SEP_RGB = { dark: [255, 255, 255], light: [10, 12, 14] };
+  var sepOk = false;
+  if (ok && typeof LS.panelLift === 'function' && LS.RANGES && Array.isArray(LS.RANGES.dim)) {
+    try {
+      var pd = LS.panelLift({ glass: { dark: { dimAuto: false } } }, 'dark', [], { separate: true });
+      var pl = LS.panelLift({ glass: { light: { dimAuto: false } } }, 'light', [], { separate: true });
+      sepOk = typeof pd.sep === 'number' && Array.isArray(pd.sepRgb) && Array.isArray(pl.sepRgb);
+      if (sepOk) SEP_RGB = { dark: pd.sepRgb.slice(), light: pl.sepRgb.slice() };
+    } catch (e) { sepOk = false; }
+  }
+  var SEP_MISSING = sepOk ? '' : !ok ? MISSING
+    : "the shared separation (look-sync v2.3, panelLift's separate) did not load, so no island is lifted off a dark picture";
+
+  /** Does panelLift take this Dim from a look (the shared range)? */
+  function inRange(dim) {
+    return typeof dim === 'number' && isFinite(dim) && dim >= LS.RANGES.dim[0] && dim <= LS.RANGES.dim[1];
+  }
+
   /**
-   * panelLift's answer for the theme in effect, at the Dim Quartz paints:
-   * checkOn false (glass.<theme>.dimAuto false) = 0, the panel is pure blur.
+   * panelLift's answer for the theme in effect, at the Dim Quartz paints,
+   * with separation (panelLift's { separate: true }): checkOn false
+   * (glass.<theme>.dimAuto false) = film 0 and sep 0, the panel is pure blur.
    */
   function filmFor(samples, dim, checkOn, theme) {
     var light = theme === 'light';
+    var t = light ? 'light' : 'dark';
     var film = (light ? L.light.rgb : L.rgb).slice();
+    var sepRgb = SEP_RGB[t].slice();
     var d = typeof dim === 'number' && isFinite(dim) ? Math.round(dim * 100) / 100 : null;
     var dimWords = d == null ? '?' : d.toFixed(2);
-    if (!ok) return { alpha: 0, film: film, check: 'off', text: 'Brightness check off: ' + MISSING };
-    if (checkOn === false) return { alpha: 0, film: film, check: 'off', text: 'Brightness check off: Dim ' + dimWords + ' only' };
-    var a = alphaFor(samples, dim, light ? 'light' : 'dark');
+    if (!ok) return { alpha: 0, base: 0, sep: 0, sepRgb: sepRgb, separate: 'off: ' + MISSING, film: film, check: 'off', text: 'Brightness check off: ' + MISSING };
+    if (checkOn === false) {
+      return { alpha: 0, base: 0, sep: 0, sepRgb: sepRgb, separate: 'off: the brightness check is switched off', film: film, check: 'off',
+        text: 'Brightness check off: Dim ' + dimWords + ' only' };
+    }
+    var base = alphaFor(samples, dim, t);
+    var a = base, sep = 0, separate = 'on';
+    if (!sepOk) separate = 'off: ' + SEP_MISSING;
+    else if (!inRange(dim)) separate = 'off: the Dim ' + dimWords + ' is outside ' + LS.RANGES.dim[0].toFixed(2) + ' to ' + LS.RANGES.dim[1].toFixed(2);
+    else {
+      try {
+        var look = { glass: {} };
+        look.glass[t] = { dim: dim };
+        var p = LS.panelLift(look, t, samples, { separate: true });
+        a = p.alpha; sep = p.sep; sepRgb = p.sepRgb.slice();
+      } catch (e) { a = base; sep = 0; separate = 'off: ' + ((e && e.message) || e); }
+    }
     var did = light ? ['lightened', 'dark', 'lighten'] : ['darkened', 'bright', 'darken'];
-    return { alpha: a, film: film, check: 'on',
+    return { alpha: a, base: base, sep: sep, sepRgb: sepRgb, separate: separate, film: film, check: 'on',
       text: a > 0 ? 'Brightness check on: Dim ' + dimWords + ', ' + did[0] + ' ' + a.toFixed(2) + ' where the picture is ' + did[1]
         : 'Brightness check on: Dim ' + dimWords + ', nothing to ' + did[2] + ' here' };
   }
@@ -86,6 +136,7 @@
     COLS: L.cols, ROWS: L.rows, QUANTILE: L.quantile, TARGET: L.target,
     FILM_RGB: L.rgb.slice(), FILM_STEP: L.step, FILM_MAX: L.max,
     LIFT_RGB: L.light.rgb.slice(), LIFT_TARGET: L.light.target,
+    separates: sepOk, sepMissing: SEP_MISSING, SEP_RGB: { dark: SEP_RGB.dark.slice(), light: SEP_RGB.light.slice() },
     points: points, alphaFor: alphaFor, filmFor: filmFor,
   };
 });

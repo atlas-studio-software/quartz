@@ -4761,6 +4761,10 @@ var homeSticky = '';        // the note that stays while it is true (the fold)
 var homeEditing = false;
 var homeDrag = null;
 var homeBoxes = Object.create(null);
+/* A piece's own control on its edit box, registered by the piece itself
+   (Markets' S / M / L): id -> { build(piece) -> element, place(box) }.
+   build runs once, when the layer is made; place after every box move. */
+var homeBoxExtras = Object.create(null);
 var homeLayerEl = null;
 var homeGuideX = null;
 var homeGuideY = null;
@@ -5325,6 +5329,14 @@ function ensureHomeLayer() {
     });
 
     box.appendChild(tag);
+    // A piece's own control (Markets' size) goes between its name and its
+    // x, so the Tab order reads name, control, hide.
+    const extra = homeBoxExtras[p.id];
+    if (extra && typeof extra.build === 'function') {
+      let el = null;
+      try { el = extra.build(p); } catch (err) { el = null; }
+      if (el) { el.classList.add('home-box-extra'); box.appendChild(el); }
+    }
     box.appendChild(x);
     box.addEventListener('pointerdown', onHomeBoxDown);
     box.addEventListener('pointermove', onHomeBoxMove);
@@ -5474,6 +5486,10 @@ function placeHomeBoxes() {
     box.style.top = Math.round(r.top - h.top - HOME_BOX_PAD) + 'px';
     box.style.width = Math.round(r.width + HOME_BOX_PAD * 2) + 'px';
     box.style.height = Math.round(r.height + HOME_BOX_PAD * 2) + 'px';
+    const extra = homeBoxExtras[p.id];
+    if (extra && typeof extra.place === 'function') {
+      try { extra.place(box); } catch (err) { /* the control keeps its CSS spot */ }
+    }
   }
 }
 
@@ -5609,7 +5625,7 @@ function homeLanding(d, left, top, free) {
 
 function onHomeBoxDown(ev) {
   if (!homeEditing || ev.button !== 0) return;
-  if (ev.target && ev.target.closest && ev.target.closest('.home-box-x')) return;
+  if (ev.target && ev.target.closest && ev.target.closest('.home-box-x, .home-box-extra')) return;
   const box = ev.currentTarget;
   const id = box.getAttribute('data-for');
   if (!HL.isPiece(id)) return;
@@ -5951,6 +5967,17 @@ if (document.readyState === 'loading') {
    THE KEY IS NEVER IN IT. The page is told `hasKey` and nothing else; it
    cannot read, print or leak a key it was never given.
 
+   SIZE. The card is S, M (the default) or L, picked on its edit box in
+   Customize mode and kept by the chrome (Settings 'marketsSize'):
+
+     out   console.log('newtab:markets {"size":"s"|"m"|"l","seq":n}')
+     in    window.__applyMarketsSize(size, meta)   meta = { ack, ok, reason } | null
+     first paint: ?mk=s|l (absent = M)
+
+   The page draws a change at once and puts it back, saying so, when the
+   chrome does not answer inside SIZE_ANSWER_MS, like the Home layout. In S
+   and M there is no chart box: a line opens the big chart for its symbol.
+
    REPAINT. PAINT_MS is the floor between two paints and every path goes
    through schedulePaint(), so a burst of trades at the open costs two paints
    a second, not forty. There is no requestAnimationFrame here, no CSS
@@ -5968,6 +5995,21 @@ if (document.readyState === 'loading') {
   var CHART_PAD_X = 2;
   var CHART_PAD_Y = 6;
 
+  /* The sizes, their names, and what each one shows (the control's words). */
+  var SIZES = ['s', 'm', 'l'];
+  var SIZE_NAMES = { s: 'Small', m: 'Medium', l: 'Large' };
+  var SIZE_HINTS = {
+    s: 'the first symbol only',
+    m: 'up to four symbols',
+    l: 'the chart, the symbols and the time of the last trade'
+  };
+  /* How long a size change waits for the chrome before it is put back. */
+  var SIZE_ANSWER_MS = 2000;
+  /* How long a pressed line waits for its symbol's day before giving up. */
+  var OPEN_WAIT_MS = 3000;
+  /* Room kept between the size control and the head's title and chip. */
+  var SIZE_GAP = 8;
+
   var MARKET_LABEL = {
     pre: 'Pre-market',
     open: 'Open',
@@ -5984,6 +6026,21 @@ if (document.readyState === 'loading') {
   var addBtn = null;
   var addField = null;
   var asOfEl = null;
+  var headTools = null;
+  var footEl = null;
+  var captionEl = null;
+  var headEl = null;
+
+  /** The size on screen, the chrome's last word, and the request still out. */
+  var size = sizeOf(readSizeParam());
+  var sizeConfirmed = size;
+  var sizeSeq = 0;
+  var sizeWaitSeq = 0;
+  var sizeWaitTimer = 0;
+  /** The S / M / L control on the edit box, once edit mode has built it. */
+  var sizeEl = null;
+  /** A line pressed in S / M whose symbol's day has not arrived yet. */
+  var pendingOpen = null;
 
   /** The last payload main sent, and whether it still needs painting. */
   var data = null;
@@ -6098,6 +6155,9 @@ if (document.readyState === 'loading') {
     btn.addEventListener('click', function (ev) {
       if (ev.target === drop) return;             // the x has its own handler
       say('select', symbol);
+      // S and M have no chart box: the line itself opens the big chart
+      // (a click, Enter or Space on the button), growing from the line.
+      if (size !== 'l') openFromLine(symbol, btn);
     });
     drop.addEventListener('click', function (ev) {
       ev.stopPropagation();
@@ -6302,7 +6362,11 @@ if (document.readyState === 'loading') {
 
     var market = String(data.market || 'closed');
     marketEl.setAttribute('data-market', market);
-    marketEl.textContent = MARKET_LABEL[market] || 'Closed';
+    var marketText = MARKET_LABEL[market] || 'Closed';
+    if (marketEl.textContent !== marketText) {
+      marketEl.textContent = marketText;
+      if (homeEditing) placeSizeControl(null);   // the chip changed width: the control keeps its gap
+    }
 
     if (!data.hasKey) {
       root.setAttribute('data-state', 'nokey');
@@ -6349,8 +6413,8 @@ if (document.readyState === 'loading') {
       drawSpark(rec.spark, row.spark, dir === 'down' ? colours.down : (dir === 'up' ? colours.up : colours.flat));
     }
 
-    var drew = drawChart(data.series, colours);
-    emptyEl.hidden = drew;
+    // The box chart is only drawn when it is on the card (L).
+    if (size === 'l') emptyEl.hidden = drawChart(data.series, colours);
     if (big.open) paintBig(colours);
 
     var when = data.lastTickAt ? clockOf(data.lastTickAt) : '';
@@ -6359,12 +6423,13 @@ if (document.readyState === 'loading') {
     else if (when) asOf = 'As of ' + when;
     else if (data.socket === 'live') asOf = 'Waiting for a trade';
     if (asOfEl.textContent !== asOf) asOfEl.textContent = asOf;
+    syncChipTip();
   }
 
   /* --- the big chart ------------------------------------------- */
 
   var big = { open: false, cross: -1, el: null, canvas: null, sym: null, last: null, chg: null,
-              ranges: null, read: null, note: null, close: null, box: null, geo: null };
+              ranges: null, read: null, note: null, close: null, box: null, geo: null, from: null };
   var reduceMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
 
   /* The box chart grows into the big one and back: a same-document view
@@ -6420,13 +6485,17 @@ if (document.readyState === 'loading') {
     big.read.textContent = big.cross >= 0 && pts[big.cross] ? SC.labelOf(pts[big.cross]) : (drawn.ok ? '' : 'No history yet');
   }
 
-  function openBig() {
+  /* `from` is what the chart grows out of and goes back into: the box in L,
+     the pressed line in S and M. */
+  function openBig(from) {
     if (big.open || !big.el || !data || !data.series) return;
     var panel = big.el.querySelector('.stk-big-panel');
     big.cross = -1;
-    big.box.style.viewTransitionName = 'stk-chart';
+    big.from = from && from.nodeType === 1 ? from : big.box;
+    var origin = big.from;
+    origin.style.viewTransitionName = 'stk-chart';
     morph(function () {
-      big.box.style.viewTransitionName = '';
+      origin.style.viewTransitionName = '';
       big.el.hidden = false;
       panel.style.viewTransitionName = 'stk-chart';
       big.open = true;
@@ -6438,13 +6507,41 @@ if (document.readyState === 'loading') {
   function closeBig() {
     if (!big.open) return;
     var panel = big.el.querySelector('.stk-big-panel');
+    // Back into what it came from, while that is still on the card (a line
+    // can go: its symbol removed, the size changed); else the box in L, or
+    // the first line in S and M.
+    var to = big.from && big.from.isConnected && big.from.getClientRects().length ? big.from : null;
+    if (!to) to = size === 'l' ? big.box : (rowsEl && rowsEl.querySelector('.stk-row')) || big.box;
     morph(function () {
       panel.style.viewTransitionName = '';
       big.el.hidden = true;
       big.open = false;
-      big.box.style.viewTransitionName = 'stk-chart';
+      to.style.viewTransitionName = 'stk-chart';
     });
-    setTimeout(function () { big.box.style.viewTransitionName = ''; big.box.focus(); }, 400);
+    setTimeout(function () { to.style.viewTransitionName = ''; to.focus(); }, 400);
+  }
+
+  /* S and M: a pressed line opens the big chart for ITS symbol. The select
+     goes to main first; when the box already draws that symbol the chart
+     opens at once, otherwise as soon as main's answer carries its day. */
+  function openFromLine(symbol, btn) {
+    if (homeEditing || !big.el) return;   // the card is inert while customizing
+    cancelPendingOpen();
+    if (data && data.series && data.series.symbol === symbol) { openBig(btn); return; }
+    pendingOpen = {
+      symbol: symbol,
+      from: btn,
+      timer: setTimeout(function () {
+        pendingOpen = null;
+        homeSay('The chart for ' + symbol + ' did not open: Markets did not answer', 'warn');
+      }, OPEN_WAIT_MS)
+    };
+  }
+
+  function cancelPendingOpen() {
+    if (!pendingOpen) return;
+    clearTimeout(pendingOpen.timer);
+    pendingOpen = null;
   }
 
   function startBig() {
@@ -6459,9 +6556,9 @@ if (document.readyState === 'loading') {
     big.close = document.getElementById('stk-big-close');
     big.box = document.getElementById('stk-box');
     if (!big.el || !big.canvas || !big.box || !big.close || !big.ranges || !big.read || !big.note || !big.sym) { big.el = null; return; }
-    big.box.addEventListener('click', openBig);
+    big.box.addEventListener('click', function () { openBig(big.box); });
     big.box.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openBig(); }
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openBig(big.box); }
     });
     big.close.addEventListener('click', closeBig);
     big.el.addEventListener('click', function (ev) { if (ev.target === big.el) closeBig(); });
@@ -6497,6 +6594,173 @@ if (document.readyState === 'loading') {
     if (raw) say('add', raw);
   }
 
+  /* --- the size: S / M / L ------------------------------------ */
+
+  /** The page's own check of a size: exactly 's', 'm' or 'l'; anything else is 'm'. */
+  function sizeOf(value) {
+    return value === 's' || value === 'l' ? value : 'm';
+  }
+
+  function readSizeParam() {
+    try { return new URLSearchParams(window.location.search).get('mk'); } catch (err) { return null; }
+  }
+
+  /** "As of" is the chip's tooltip in S and M (the foot that shows it is gone). */
+  function syncChipTip() {
+    if (!marketEl || !asOfEl) return;
+    var tip = size === 'l' ? '' : asOfEl.textContent;
+    if (tip) { if (marketEl.title !== tip) marketEl.title = tip; }
+    else if (marketEl.hasAttribute('title')) marketEl.removeAttribute('title');
+  }
+
+  function syncSizeControl() {
+    if (!sizeEl) return;
+    var buttons = sizeEl.querySelectorAll('button');
+    for (var i = 0; i < buttons.length; i += 1) {
+      buttons[i].setAttribute('aria-pressed', buttons[i].getAttribute('data-size') === size ? 'true' : 'false');
+    }
+  }
+
+  /** Draw one size on the card: its rows, where the + is, the chip's tooltip. */
+  function drawSize(next) {
+    var changed = next !== size;
+    size = next;
+    syncSizeControl();
+    if (!root) return;
+    if (root.getAttribute('data-size') !== size) root.setAttribute('data-size', size);
+    // One + and one field, moved (their handlers stay bound): the head in
+    // S and M, the start of the foot in L, as the card always had it.
+    if (headTools && footEl) {
+      if (size === 'l') {
+        if (addBtn.parentNode !== footEl) {
+          footEl.insertBefore(addField, footEl.firstChild);
+          footEl.insertBefore(addBtn, addField);
+        }
+      } else if (addBtn.parentNode !== headTools) {
+        headTools.appendChild(addBtn);
+        headTools.appendChild(addField);
+      }
+    }
+    syncChipTip();
+    if (!changed) return;
+    cancelPendingOpen();
+    // The canvases are sized off their boxes, which just changed: repaint now.
+    if (data) paint();
+    // The pieces around it may have moved: the glass lines up again, and in
+    // Customize mode the boxes follow (their ResizeObserver does that too).
+    if (window.Frost && typeof window.Frost.refresh === 'function') window.Frost.refresh();
+    if (homeEditing) scheduleHomeBoxes();
+  }
+
+  /** The size control's request: drawn at once, sent, put back if unanswered. */
+  function askSize(next) {
+    next = sizeOf(next);
+    if (next === size) return;
+    sizeSeq += 1;
+    sizeWaitSeq = sizeSeq;
+    drawSize(next);
+    console.log('newtab:markets ' + JSON.stringify({ size: next, seq: sizeSeq }));
+    if (sizeWaitTimer) clearTimeout(sizeWaitTimer);
+    sizeWaitTimer = setTimeout(function () {
+      sizeWaitTimer = 0;
+      sizeWaitSeq = 0;
+      drawSize(sizeConfirmed);
+      homeSay('Not saved: the browser did not answer, so Markets is back to ' +
+        SIZE_NAMES[sizeConfirmed].toLowerCase(), 'warn');
+    }, SIZE_ANSWER_MS);
+  }
+
+  /* Left / Right (and Home / End) move between the three; Enter and Space
+     press, as on any button. */
+  function onSizeKey(ev) {
+    var buttons = Array.prototype.slice.call(sizeEl.querySelectorAll('button'));
+    var at = buttons.indexOf(ev.currentTarget);
+    var to = -1;
+    if (ev.key === 'ArrowLeft') to = Math.max(0, at - 1);
+    else if (ev.key === 'ArrowRight') to = Math.min(buttons.length - 1, at + 1);
+    else if (ev.key === 'Home') to = 0;
+    else if (ev.key === 'End') to = buttons.length - 1;
+    if (to < 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    buttons[to].focus();
+  }
+
+  /** The control on Markets' edit box: built once, when edit mode first opens. */
+  function buildSizeControl() {
+    var el = document.createElement('div');
+    el.className = 'home-box-size';
+    el.setAttribute('role', 'group');
+    el.setAttribute('aria-label', 'Markets size');
+    SIZES.forEach(function (k) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('data-size', k);
+      b.textContent = k.toUpperCase();
+      b.title = SIZE_NAMES[k] + ': ' + SIZE_HINTS[k];
+      b.setAttribute('aria-label', 'Markets size ' + SIZE_NAMES[k] + ': ' + SIZE_HINTS[k]);
+      b.addEventListener('click', function (ev) { ev.stopPropagation(); askSize(k); });
+      b.addEventListener('keydown', onSizeKey);
+      el.appendChild(b);
+    });
+    sizeEl = el;
+    syncSizeControl();
+    return el;
+  }
+
+  /**
+   * Put the control in the card's head row: SIZE_GAP left of the chip, and
+   * never closer than SIZE_GAP to the title. Where the two cannot both hold
+   * (a card narrower than any rail) it goes under the head, at its right,
+   * over the first line (inert while customizing), so it still never covers
+   * the title or the chip.
+   */
+  function placeSizeControl(box) {
+    if (!sizeEl || !root || !captionEl || !headEl) return;
+    box = box || sizeEl.parentNode;
+    if (!box || box.hidden || !headEl.getClientRects().length) return;
+    var b = box.getBoundingClientRect();
+    var head = headEl.getBoundingClientRect();
+    var cap = captionEl.getBoundingClientRect();
+    var chip = marketEl.getBoundingClientRect();
+    var w = sizeEl.offsetWidth;
+    var h = sizeEl.offsetHeight;
+    var left = chip.left - b.left - SIZE_GAP - w;
+    var top = head.top - b.top + (head.height - h) / 2;
+    if (left < cap.right - b.left + SIZE_GAP) {
+      left = head.right - b.left - w;
+      top = head.bottom - b.top + 2;
+    }
+    sizeEl.style.left = Math.round(left) + 'px';
+    sizeEl.style.top = Math.round(top) + 'px';
+  }
+
+  homeBoxExtras.markets = { build: buildSizeControl, place: placeSizeControl };
+
+  /**
+   * The chrome's push: the stored size, on dom-ready, after any change, and
+   * as the answer to this page's own request (meta { ack, ok, reason }).
+   * While a request is out only ITS answer is drawn, as __applyHomeLayout.
+   */
+  window.__applyMarketsSize = function (value, meta) {
+    var next = sizeOf(value);
+    sizeConfirmed = next;
+    var ack = (meta && typeof meta === 'object' && Number.isInteger(meta.ack)) ? meta.ack : 0;
+    if (sizeWaitSeq) {
+      if (ack !== sizeWaitSeq) return;
+      clearTimeout(sizeWaitTimer);
+      sizeWaitTimer = 0;
+      sizeWaitSeq = 0;
+      if (meta.ok === false) homeSay('Not saved: ' + (meta.reason || 'the browser refused the size'), 'warn');
+    }
+    drawSize(next);
+  };
+
+  /** The size on screen and the chrome's last word, for tests. */
+  window.__marketsSize = function () {
+    return { size: size, confirmed: sizeConfirmed, waiting: sizeWaitSeq };
+  };
+
   /* --- boot ---------------------------------------------------- */
 
   function start() {
@@ -6514,6 +6778,15 @@ if (document.readyState === 'loading') {
       root = null;
       return;
     }
+    headTools = document.getElementById('stk-tools');
+    footEl = root.querySelector('.stk-foot');
+    headEl = root.querySelector('.stk-head');
+    captionEl = root.querySelector('.stk-caption');
+    // The size from the first-paint URL (or a push that came first), over
+    // the markup's own M: for M this moves nothing.
+    var first = size;
+    size = sizeOf(root.getAttribute('data-size'));
+    drawSize(first);
 
     startBig();
     addBtn.addEventListener('click', openAdd);
@@ -6558,6 +6831,12 @@ if (document.readyState === 'loading') {
     if (!payload || typeof payload !== 'object') return;
     data = payload;
     schedulePaint();
+    // A line pressed in S / M opens its chart once main draws its symbol.
+    if (pendingOpen && data.series && data.series.symbol === pendingOpen.symbol) {
+      var from = pendingOpen.from;
+      cancelPendingOpen();
+      if (size !== 'l' && from.isConnected) openBig(from);
+    }
   };
 
   if (document.readyState === 'loading') {

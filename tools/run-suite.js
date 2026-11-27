@@ -144,6 +144,14 @@ const TESTS = [
   { name: 'brightcheck', file: 'brightcheck-harness.js' },
   // look-sync's shared v2.1 vectors: lift-v2 (dark) through Quartz's dark path; lift-light through its light path.
   { name: 'lift-vectors', file: 'tests/lift-vectors-test.js' },
+  // look-sync v2.3 separation: the 76 shared vectors through every vendored panelLift and Quartz's own path.
+  { name: 'separation-vectors', file: 'tests/separation-vectors-test.js' },
+  // The separation layer's place in the islands' CSS: picture, film, separation layer, hover sheen.
+  { name: 'separation-layers', file: 'tests/separation-layers-test.js' },
+  // Every island (chrome and Home guest, both themes) gets --sep / --sep-rgb with its film; recompute only with the check.
+  { name: 'separation-islands', file: 'tests/separation-islands-test.js' },
+  // The brightness check off (dimAuto false): no separation layer anywhere, no Settings row of its own.
+  { name: 'separation-off', file: 'tests/separation-off-test.js' },
   // The accent per theme (look-sync v2.2): light on the islands profile (189 = #083f49), dark as it was.
   { name: 'accent-light', file: 'tests/accent-light-test.js' },
   // The new tab's shortcut chips (app.js slice): a fresh profile does not show the Saved row twice.
@@ -156,6 +164,12 @@ const TESTS = [
   { name: 'islands', file: 'islands-harness.js' },
   // Markets' charts (stockchart.js): scale, labels in their own gutter, the crosshair, which ranges the data can show.
   { name: 'stockchart', file: 'stockchart-harness.js' },
+  // The Home's Markets card sizes, S / M / L: the stored size's validation (absent = M, no migration), a save
+  // then a fresh load, app.js's `newtab:markets` line, and the heights and lines per size read off newtab.css.
+  { name: 'markets-size', file: 'tests/markets-size-test.js' },
+  // A 12-symbol Markets card at L (uncapped, 204 + 32 x 12) in a 1536x864 window: the head, the last line, the +
+  // and the foot, then Customize mode's x and S / M / L, each reached with the wheel, whole, uncovered, unclipped.
+  { name: 'markets-reach-e2e', file: 'markets-reach-e2e.js', e2e: true },
   // The default Home (homelayout.js): Clock, logo + Search, Markets; a customised Home keeps its choice; three columns down to 1024px.
   { name: 'homelayout', file: 'homelayout-harness.js' },
   // tools/css-lint.js: raw radii and type sizes off tokens.css's scale, the old --fg names, unused

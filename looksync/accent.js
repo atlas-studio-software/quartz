@@ -1,4 +1,4 @@
-/* VENDORED from ~/look-sync commit 6e7e729 (accent.js).
+/* VENDORED from ~/look-sync commit f4356d6 (accent.js).
    Do not edit this copy: change ~/look-sync, run its tests, then `node looksync/vendor.js <commit>`. */
 'use strict';
 /*
