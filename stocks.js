@@ -1256,7 +1256,8 @@ function create(deps) {
   /* The clean-up needs the session, so it waits for ready; it never blocks startup. */
   if (electronApp && typeof electronApp.whenReady === 'function') {
     Promise.resolve().then(() => electronApp.whenReady()).then(() => cleanCacheOnce()).catch((err) => {
-      cacheLog('finnhub cache clean-up skipped: ' + ((err && err.message) || 'unknown error'));
+      /* A fixed word, never the raw error message. */
+      cacheLog('finnhub cache clean-up skipped (error); tried again at the next start');
     });
   }
 

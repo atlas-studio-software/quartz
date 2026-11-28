@@ -436,8 +436,9 @@ const stocks = stocksModule.create({
   ipcMain,
   safeStorage: require('electron').safeStorage,
   keyLog: keyStoreLog,
-  /* The one-time Finnhub cache clean-up's outcome (stocks.js cleanCacheOnce). Never the key. */
-  cacheLog: (line) => { if (qlog) qlog.log.line('[stocks] ' + line); else console.log('[stocks] ' + line); },
+  /* The one-time Finnhub cache clean-up's outcome (stocks.js cleanCacheOnce). Never the key. The prefix starts
+     with a capital so the line reads as a sentence after the timestamp (log-e2e checks every line). */
+  cacheLog: (line) => { if (qlog) qlog.log.line('Stocks: ' + line); else console.log('Stocks: ' + line); },
   isChromeSender: (event) => isChromeSender(event),
   isBundledPage: (url) => isBundledPageUrl(url),
   /* Only a TEST profile may point the socket elsewhere (finnhub-cache-e2e.js), so a live Quartz
