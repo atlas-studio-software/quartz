@@ -12101,6 +12101,11 @@ function wireViewEvents(tab) {
     dropNavCache(tab);
   };
   viewEl.addEventListener('load-commit', freshGuest);
+  // A typed address waiting for this guest: its navigation starting means it was not dropped.
+  viewEl.addEventListener('did-start-navigation', (event) => {
+    if (stale()) return;
+    notePendingNavStart(tab, event);
+  });
 
   viewEl.addEventListener('dom-ready', () => {
     if (stale()) return;
@@ -12605,6 +12610,10 @@ function navigateActiveTab(input) {
   }
 
   tab.url = url;
+  // An address still waiting for the guest (its src change was not taken up yet) means the guest is
+  // still being built with the src it had THEN: keep that one, not the src attribute, which now holds
+  // the first typed address and would make the first dom-ready think this one had happened.
+  const waitingFrom = tab.pendingNavUrl ? tab.pendingNavFrom : null;
   tab.pendingNavUrl = null;  // this address replaces any that was waiting for the guest
   tab.pendingNavFrom = null;
 
@@ -12625,10 +12634,27 @@ function navigateActiveTab(input) {
   // lands, behind the strip's first tab. The address waits on the tab as well,
   // with the src the guest was built with: the first dom-ready loads it only if
   // the guest came up on that one, i.e. the change really was dropped.
-  const builtWith = tab.viewEl.getAttribute('src') || '';
+  // Taken up or not shows in the guest's events: a main-frame did-start-navigation to this address
+  // means the change was accepted and the navigation is under way, however slow
+  // (notePendingNavStart), so the first dom-ready, which may still be the old document's, must
+  // not load it a second time.
+  const builtWith = waitingFrom != null ? waitingFrom : (tab.viewEl.getAttribute('src') || '');
   try { tab.pendingNavFrom = builtWith ? new URL(builtWith, window.location.href).href : ''; } catch (err) { tab.pendingNavFrom = builtWith; }
   tab.pendingNavUrl = url;
   tab.viewEl.setAttribute('src', url);
+}
+
+/**
+ * The guest's did-start-navigation while a typed address waits (navigateActiveTab): a main-frame
+ * navigation to that address means its src change was taken up, so it is on its way and nothing
+ * is left to do at the first dom-ready. Any other navigation (the guest's own first load of the
+ * src it was built with, a sub-frame) changes nothing.
+ */
+function notePendingNavStart(tab, event) {
+  if (!tab || !tab.pendingNavUrl || !event || event.isMainFrame === false) return;
+  if (!sameAddress(event.url, tab.pendingNavUrl)) return;
+  tab.pendingNavUrl = null;
+  tab.pendingNavFrom = null;
 }
 
 /** Two addresses the same once parsed (the guest reports them normalised). */

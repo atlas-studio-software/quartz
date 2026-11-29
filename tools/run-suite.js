@@ -73,6 +73,9 @@ const TESTS = [
   { name: 'safehost', file: 'tests/safehost-test.js' },
   // An omnibox Enter before the tab strip exists waits for it (app.js navigateActiveTab; the bravesearch-e2e CI flake).
   { name: 'omnibox-early', file: 'tests/omnibox-early-test.js' },
+  // An address typed while the tab's guest is still being made loads exactly once: dropped (loaded at the
+  // first dom-ready), accepted but slow (not loaded again), redirected, or typed twice (the last one, once).
+  { name: 'typed-once', file: 'tests/typed-once-test.js' },
   { name: 'claudeanswer', file: 'claudeanswer-harness.js' },
   { name: 'secret-store', file: 'secret-store-harness.js' },
   // Claude "Skip permission prompts": off on a new profile, the one-time migration that keeps an older
