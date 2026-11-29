@@ -321,6 +321,8 @@ const TESTS = [
   // The same in a real Quartz at 500-1920 px with 1-80 tabs: nothing unreachable, counts true, + and drag.
   { name: 'taboverflow-e2e', file: 'taboverflow-e2e.js', e2e: true, timeout: 600 },
   { name: 'sleep-e2e', file: 'sleep-e2e.js', e2e: true },
+  // The Home's Now playing island against an auto-pause host that is not Quartz (a stand-in on the test port).
+  { name: 'media-island-e2e', file: 'media-island-e2e.js', e2e: true },
   { name: 'find-e2e', file: 'find-e2e.js', e2e: true },
   // Links on a local page: file -> file navigates, target=_blank opens a tab, the web is refused
   // with a note on the tab.
