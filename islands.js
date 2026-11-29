@@ -24,8 +24,11 @@
 
    The active tab: ONE highlight (.tab-ind) slides between chips, with the
    accent underline under the title's WORDS (not the chip's middle). It
-   snaps on the first placement, under reduced motion, and when the strip
-   scrolls; it slides on a tab switch. While a tab is dragged it is drawn
+   snaps on the first placement and under reduced motion; it slides on a
+   tab switch. It is placed in the strip's own scrolled coordinates (the
+   track layer, moved by the strip's scroll alone), so a scroll, tabfit's
+   eased reveal included, carries a slide under way along with the chips
+   and it still ends on its tab. While a tab is dragged it is drawn
    where the active chip is drawn (the follow layer, one read per frame only
    while body.tab-dragging is on), and at the drop it slides from there into
    the chip's new slot. Nothing runs at rest: placing is
@@ -239,7 +242,7 @@
     nav: plate(navrow, 'nav'),
     tools: plate(navrow, 'tools'),
   };
-  var ind = null, ul = null, fol = null, clip = null, clipSent = '';
+  var ind = null, ul = null, fol = null, clip = null, clipSent = '', track = null, trackSent = '';
   if (titlebar) {
     // the clip: the strip's own box (islands.css: overflow hidden, the strip's fades), so the highlight
     // of a chip half scrolled out ends at the strip's edge, never over its fade or the + after it
@@ -251,7 +254,13 @@
     fol = document.createElement('span');
     fol.className = 'tab-ind-follow';
     fol.setAttribute('aria-hidden', 'true');
-    clip.appendChild(fol);
+    // the track: the strip's scroll and nothing else (syncTrack), so what it holds is placed in the
+    // strip's scrolled coordinates and moves with the chips
+    track = document.createElement('span');
+    track.className = 'tab-ind-track';
+    track.setAttribute('aria-hidden', 'true');
+    clip.appendChild(track);
+    track.appendChild(fol);
     ind = document.createElement('span');
     ind.className = 'tab-ind';
     ind.setAttribute('aria-hidden', 'true');
@@ -352,6 +361,15 @@
     p.style.height = box.height.toFixed(1) + 'px';
   }
 
+  /** The track follows the strip's scroll: one write per real change. -> the scroll it was given. */
+  function syncTrack() {
+    if (!track || !tabstrip) return 0;
+    var sl = tabstrip.scrollLeft || 0;
+    var css = sl ? 'translateX(' + px(-sl) + ')' : '';
+    if (css !== trackSent) { trackSent = css; track.style.transform = css; }
+    return sl;
+  }
+
   function hideInd() {
     ind.hidden = true;
     ul.hidden = true;
@@ -366,8 +384,6 @@
     var chip = tabstrip.querySelector('.tab.active:not([hidden])');
     if (!chip || !shown(chip)) { hideInd(); indPlaced = false; return; }
     var tb = titlebar.getBoundingClientRect(), cr = chip.getBoundingClientRect(), sr = tabstrip.getBoundingClientRect();
-    // a chip scrolled out of the strip's view has no highlight to show
-    if (cr.right <= sr.left || cr.left >= sr.right) { hideInd(); return; }
     // the clip sits on the strip's box; one write per real change
     var ck = [sr.left - tb.left, sr.top - tb.top, sr.width, sr.height].map(px).join(' ');
     if (ck !== clipSent) {
@@ -377,8 +393,10 @@
       clip.style.width = px(sr.width);
       clip.style.height = px(sr.height);
     }
-    // everything below is in the clip's px: its origin (o) is the strip's top left
-    var o = sr;
+    // everything below is in the track's px: the strip's scrolled coordinates, its origin (o) where the
+    // strip's content starts on screen; a chip out of view is placed too, out of the clip's box
+    var sl = syncTrack();
+    var o = { left: sr.left - sl, top: sr.top };
     // in a drag the chip is drawn off its slot by its own transform: place on the slot, the follow layer does the rest
     var s = drag ? chipShift(window.getComputedStyle(chip).transform) : null;
     var slot = slotOf(cr, s), k = s ? s.a : 1;
@@ -474,7 +492,8 @@
     var ro = new ResizeObserver(queue);
     [titlebar, navrow, tabstrip, omnibox].forEach(function (el) { if (el) ro.observe(el); });
   }
-  if (tabstrip) tabstrip.addEventListener('scroll', function () { window.requestAnimationFrame(function () { placeInd(true); }); }, { passive: true });
+  // a scroll moves the track only: the highlight, a slide under way included, goes with the chips
+  if (tabstrip) tabstrip.addEventListener('scroll', function () { window.requestAnimationFrame(syncTrack); }, { passive: true });
   window.addEventListener('resize', queue);
   queue();
 

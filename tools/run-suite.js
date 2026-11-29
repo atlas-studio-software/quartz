@@ -179,6 +179,8 @@ const TESTS = [
   { name: 'tabind-drag', file: 'tests/tabind-drag-test.js' },
   // ...and never draw past the strip's visible box (islands.js's clip on the strip, faded with it).
   { name: 'tabind-clip', file: 'tests/tabind-clip-test.js' },
+  // ...and a slide under way moves with the strip's scroll (tabfit's reveal) and ends on its tab (the track layer).
+  { name: 'tabind-scroll', file: 'tests/tabind-scroll-test.js' },
   // Markets' charts (stockchart.js): scale, labels in their own gutter, the crosshair, which ranges the data can show.
   { name: 'stockchart', file: 'stockchart-harness.js' },
   // The Home's Markets card sizes, S / M / L: the stored size's validation (absent = M, no migration), a save

@@ -146,7 +146,20 @@ html .navrow {
    chip is; at rest it has none. It never transitions itself.
    Both layers sit in a clip on the strip's own box (islands.js places it):
    a chip half scrolled out keeps its highlight inside the strip, faded as
-   the strip fades (chrome.css data-fade), never over the + after it. */
+   the strip fades (chrome.css data-fade), never over the + after it.
+   Inside the clip a track carries the strip's scroll (translateX, set by
+   islands.js on each scroll, never transitioned), so the highlight lives in
+   the strip's scrolled coordinates and a slide under way moves with the
+   chips through tabfit's eased reveal. */
+.tab-ind-track {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+}
 .tab-ind-clip {
   position: absolute;
   left: 0;
