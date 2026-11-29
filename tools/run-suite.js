@@ -174,6 +174,9 @@ const TESTS = [
   { name: 'newlook-preview', file: 'tests/newlook-preview-test.js' },
   // The islands (islands.js / islands.css): plates, the underline under the title's words, the look's rules.
   { name: 'islands', file: 'islands-harness.js' },
+  // The tab highlight and its underline follow a tab drag (islands.js's follow layer) and slide into the
+  // dropped chip's slot; islands.js's browser half on a stand-in tab row (tests/tabind-kit.js).
+  { name: 'tabind-drag', file: 'tests/tabind-drag-test.js' },
   // Markets' charts (stockchart.js): scale, labels in their own gutter, the crosshair, which ranges the data can show.
   { name: 'stockchart', file: 'stockchart-harness.js' },
   // The Home's Markets card sizes, S / M / L: the stored size's validation (absent = M, no migration), a save

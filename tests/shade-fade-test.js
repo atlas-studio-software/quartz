@@ -52,7 +52,8 @@ for (const f of ['islands.css', 'newtab.css']) {
   check(/animation:\s*isl-lift-move var\(--m-lift-move\) var\(--m-ease-lift\) var\(--m-lift-move-delay\) backwards,/.test(isl) && /animation:\s*isl-sink-move var\(--m-sink-move\) var\(--m-ease-look\) both,/.test(isl), 'the lift-in and sink animation lines are unchanged');
   check(/\.tab-ind,\s*\.tab-ul\s*\{\s*transition:\s*none;\s*\}/.test(isl), 'reduced motion: the highlight\'s own fallback is unchanged');
   const isljs = read('islands.js');
-  check(/var instant = snap \|\| !indPlaced \|\| reduce\.matches \|\| chip === indChip \|\| ind\.hidden;/.test(isljs), 'islands.js: the highlight\'s slide-or-snap rule is unchanged');
+  // the rule as tabind-drag-test.js left it: a chip dropped after a drag slides into its slot like another chip
+  check(/var instant = snap \|\| !indPlaced \|\| reduce\.matches \|\| \(chip === indChip && !dropped\) \|\| ind\.hidden;/.test(isljs), 'islands.js: the highlight\'s slide-or-snap rule is unchanged');
   const fjs = read('frost.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
   check(!/\.style\.transition|'transition'|"transition"/.test(fjs), 'frost.js never writes a transition (it can not override another animation)');
 }

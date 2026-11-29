@@ -25,7 +25,10 @@
    The active tab: ONE highlight (.tab-ind) slides between chips, with the
    accent underline under the title's WORDS (not the chip's middle). It
    snaps on the first placement, under reduced motion, and when the strip
-   scrolls; it slides on a tab switch. Nothing runs at rest: placing is
+   scrolls; it slides on a tab switch. While a tab is dragged it is drawn
+   where the active chip is drawn (the follow layer, one read per frame only
+   while body.tab-dragging is on), and at the drop it slides from there into
+   the chip's new slot. Nothing runs at rest: placing is
    coalesced into one animation frame and only runs when something moved.
    The slide animates transform only (LOOK.md section 10: never width).
    It is a FLIP: the highlight takes its new width at once, starts drawn
@@ -95,6 +98,68 @@
     return { width: px(to.w), height: px(to.h), start: start, end: end };
   }
 
+  /*
+   * A tab drag (app.js dragTabTo) moves chips by their own transform: the
+   * lifted one under the pointer (translate3d + scale 1.03), the ones it
+   * passes stepping aside on .tab.drag-shift's transition. The highlight is
+   * placed on the active chip's SLOT (its box with that transform taken off)
+   * inside a follow layer (.tab-ind-follow), and while body.tab-dragging is
+   * on the layer copies the chip's transform every frame, so the highlight
+   * and the underline are drawn where the chip is drawn, mid-transition
+   * included, and a slide already under way carries on inside the layer.
+   */
+
+  /**
+   * A chip's computed transform ('none', 'matrix(a, b, c, d, e, f)' or
+   * 'matrix3d(...)', as getComputedStyle gives it) -> { a, e, f }: its scale
+   * and its shift in px. null for none, the identity or anything unreadable.
+   */
+  function chipShift(str) {
+    var m = /^matrix(3d)?\(([^)]*)\)$/.exec(String(str == null ? '' : str).trim());
+    if (!m) return null;
+    var n = m[2].split(',').map(Number);
+    if (n.length !== (m[1] ? 16 : 6) || n.some(function (v) { return !isFinite(v); })) return null;
+    var s = m[1] ? { a: n[0], e: n[12], f: n[13] } : { a: n[0], e: n[4], f: n[5] };
+    if (!(s.a > 0)) return null;
+    if (Math.abs(s.a - 1) < 1e-4 && Math.abs(s.e) < 0.05 && Math.abs(s.f) < 0.05) return null;
+    return s;
+  }
+
+  /**
+   * The slot a chip holds in the row: its drawn box (getBoundingClientRect)
+   * with its transform s (chipShift: a scale about the chip's centre, CSS's
+   * default origin, then the shift) taken off. -> { left, top, width, height }.
+   */
+  function slotOf(rect, s) {
+    if (!rect) return null;
+    if (!s) return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    var w = rect.width / s.a, h = rect.height / s.a;
+    var cx = rect.left + rect.width / 2 - s.e, cy = rect.top + rect.height / 2 - s.f;
+    return { left: cx - w / 2, top: cy - h / 2, width: w, height: h };
+  }
+
+  /**
+   * The follow layer's move that draws a box placed on the slot `to` ({ x, y,
+   * w, h }, the layer's own px) where the chip is drawn: the chip's scale
+   * about the slot's centre, then its shift. -> { a, x, y }, applied as
+   * translate(x, y) scale(a) from the layer's 0 0; null: no move.
+   */
+  function followOf(to, s) {
+    if (!to || !s) return null;
+    var cx = to.x + to.w / 2, cy = to.y + to.h / 2;
+    return { a: s.a, x: (1 - s.a) * cx + s.e, y: (1 - s.a) * cy + s.f };
+  }
+
+  function followCss(f) {
+    return f ? 'translate(' + px(f.x) + ', ' + px(f.y) + ') scale(' + Math.round(f.a * 10000) / 10000 + ')' : '';
+  }
+
+  /** A box drawn through the follow layer f, in the layer's own px: where to put it to stay drawn where it is. */
+  function unfollow(box, f) {
+    if (!box || !f) return box;
+    return { x: (box.x - f.x) / f.a, y: (box.y - f.y) / f.a, w: box.w / f.a, h: box.h / f.a };
+  }
+
   /**
    * The address bar's box in window px. winW = the window's width; lo = the
    * nav island's right edge, hi = the tools island's left edge. Centred in
@@ -146,7 +211,8 @@
   }
 
   var pure = { PAD: PAD, UL_W: UL_W, BAR_MAX: BAR_MAX, ISL_AIR: ISL_AIR, BAR_END: BAR_END, IN_BAR: IN_BAR,
-    span: span, underlineX: underlineX, indMove: indMove, barBox: barBox, inBar: inBar, toolsOf: toolsOf, seats: seats };
+    span: span, underlineX: underlineX, indMove: indMove, barBox: barBox, inBar: inBar, toolsOf: toolsOf, seats: seats,
+    chipShift: chipShift, slotOf: slotOf, followOf: followOf, followCss: followCss, unfollow: unfollow };
   if (typeof document === 'undefined' || typeof window === 'undefined') return pure;
 
   var reduce = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
@@ -173,18 +239,46 @@
     nav: plate(navrow, 'nav'),
     tools: plate(navrow, 'tools'),
   };
-  var ind = null, ul = null;
+  var ind = null, ul = null, fol = null;
   if (titlebar) {
+    // the follow layer (a tab drag, chipShift above) holds the highlight and its underline
+    fol = document.createElement('span');
+    fol.className = 'tab-ind-follow';
+    fol.setAttribute('aria-hidden', 'true');
+    titlebar.insertBefore(fol, titlebar.firstChild.nextSibling);
     ind = document.createElement('span');
     ind.className = 'tab-ind';
     ind.setAttribute('aria-hidden', 'true');
-    titlebar.insertBefore(ind, titlebar.firstChild.nextSibling);
+    fol.appendChild(ind);
     ul = document.createElement('span');
     ul.className = 'tab-ul';
     ul.setAttribute('aria-hidden', 'true');
-    titlebar.insertBefore(ul, ind.nextSibling);
+    fol.appendChild(ul);
   }
-  var indPlaced = false, indChip = null;
+  var indPlaced = false, indChip = null, indKey = '', indTo = null;
+  // the follow layer's move as drawn (followOf; null: none), and its one frame loop while a tab is dragged
+  var follow = null, followSent = '', followRaf = 0;
+
+  function dragging() { return !!(document.body && document.body.classList.contains('tab-dragging')); }
+
+  function setFollow(f) {
+    follow = f;
+    var css = followCss(f);
+    if (css === followSent) return;
+    followSent = css;
+    fol.style.transform = css;
+  }
+
+  // Every frame of a drag: draw the highlight where the active chip is drawn. Off at the drop
+  // (the class goes), where the highlight slides from there into the chip's new slot.
+  function followFrame() {
+    followRaf = 0;
+    if (!dragging()) { if (follow) placeInd(false); return; }
+    if (indChip && indChip.isConnected && indTo && !ind.hidden) {
+      setFollow(followOf(indTo, chipShift(window.getComputedStyle(indChip).transform)));
+    }
+    followRaf = window.requestAnimationFrame(followFrame);
+  }
 
   function shown(el) { return !!el && !el.hidden && el.offsetWidth > 0 && el.offsetHeight > 0; }
 
@@ -252,40 +346,67 @@
     p.style.height = box.height.toFixed(1) + 'px';
   }
 
+  function hideInd() {
+    ind.hidden = true;
+    ul.hidden = true;
+    indKey = '';
+    setFollow(null);
+  }
+
   function placeInd(snap) {
     if (!ind || !titlebar || !tabstrip) return;
+    var drag = dragging();
+    if (drag && !followRaf) followRaf = window.requestAnimationFrame(followFrame);
     var chip = tabstrip.querySelector('.tab.active:not([hidden])');
-    if (!chip || !shown(chip)) { ind.hidden = true; ul.hidden = true; indPlaced = false; return; }
+    if (!chip || !shown(chip)) { hideInd(); indPlaced = false; return; }
     var tb = titlebar.getBoundingClientRect(), cr = chip.getBoundingClientRect(), sr = tabstrip.getBoundingClientRect();
     // a chip scrolled out of the strip's view has no highlight to show
-    if (cr.right <= sr.left || cr.left >= sr.right) { ind.hidden = true; ul.hidden = true; return; }
-    // the same chip again (a resize, a title change) snaps; another chip slides
-    var instant = snap || !indPlaced || reduce.matches || chip === indChip || ind.hidden;
-    // where it is DRAWN now (mid-slide included), so an interrupted slide carries on from there
-    var now = null;
-    if (!instant) {
-      var ir = ind.getBoundingClientRect();
-      if (ir.width > 0) now = { x: ir.left - tb.left, y: ir.top - tb.top, w: ir.width, h: ir.height };
-    }
-    var to = { x: cr.left - tb.left, y: cr.top - tb.top, w: cr.width, h: cr.height };
-    var mv = indMove(instant ? null : now, to);
-    ind.hidden = false;
-    ul.hidden = false;
-    ind.classList.add('instant');
-    ul.classList.add('instant');
-    ind.style.width = mv.width;
-    ind.style.height = mv.height;
-    ind.style.transform = mv.start;
+    if (cr.right <= sr.left || cr.left >= sr.right) { hideInd(); return; }
+    // in a drag the chip is drawn off its slot by its own transform: place on the slot, the follow layer does the rest
+    var s = drag ? chipShift(window.getComputedStyle(chip).transform) : null;
+    var slot = slotOf(cr, s), k = s ? s.a : 1;
+    var to = { x: slot.left - tb.left, y: slot.top - tb.top, w: slot.width, h: slot.height };
     var title = chip.querySelector('.tab-title');
     var ux = null;
     if (title && title.firstChild) {
       var rg = document.createRange();
       rg.selectNodeContents(title);
-      ux = underlineX(cr, title.getBoundingClientRect(), rg.getBoundingClientRect().width);
+      var tr = title.getBoundingClientRect();
+      // in the slot's own px (a lifted chip is drawn 1.03 times its size)
+      ux = underlineX({ left: 0 }, { left: (tr.left - cr.left) / k, width: tr.width / k }, rg.getBoundingClientRect().width / k);
     }
-    if (ux == null) ux = Math.round(cr.width / 2 - UL_W / 2);
-    var ulEnd = 'translate(' + px(to.x + ux) + ', ' + px(to.y + cr.height - 4) + ')';   // the design: 2 above the chip's foot
+    if (ux == null) ux = Math.round(to.w / 2 - UL_W / 2);
+    var key = [to.x, to.y, to.w, to.h, ux].map(px).join(' ');
+    var f = drag ? followOf(to, s) : null;
+    // the drop: the highlight slides from where the drag left it into the chip's new slot
+    var dropped = !drag && !!follow;
+    // the same chip at the same place: leave it be (a slide under way runs on)
+    if (!snap && !dropped && chip === indChip && key === indKey && !ind.hidden) { setFollow(f); return; }
+    // the same chip again (a resize, a title change) snaps; another chip slides, and so does a dropped one
+    var instant = snap || !indPlaced || reduce.matches || (chip === indChip && !dropped) || ind.hidden;
+    // where it is DRAWN now (mid-slide included), so an interrupted slide carries on from there; in the
+    // follow layer's px as it is about to be (f), so changing the layer moves nothing on screen
+    var now = null, ulNow = null;
+    if (!instant) {
+      var ir = ind.getBoundingClientRect();
+      if (ir.width > 0) now = unfollow({ x: ir.left - tb.left, y: ir.top - tb.top, w: ir.width, h: ir.height }, f);
+      if (followCss(f) !== followSent) {
+        var ur = ul.getBoundingClientRect();
+        if (ur.width > 0) ulNow = unfollow({ x: ur.left - tb.left, y: ur.top - tb.top, w: ur.width, h: ur.height }, f);
+      }
+    }
+    var mv = indMove(instant ? null : now, to);
+    ind.hidden = false;
+    ul.hidden = false;
+    ind.classList.add('instant');
+    ul.classList.add('instant');
+    setFollow(f);
+    ind.style.width = mv.width;
+    ind.style.height = mv.height;
+    ind.style.transform = mv.start;
+    var ulEnd = 'translate(' + px(to.x + ux) + ', ' + px(to.y + to.h - 4) + ')';   // the design: 2 above the chip's foot
     if (instant) ul.style.transform = ulEnd;
+    else if (ulNow) ul.style.transform = 'translate(' + px(ulNow.x) + ', ' + px(ulNow.y) + ')';
     void ind.offsetWidth;                 // commit the start with no transition
     ind.classList.remove('instant');
     ul.classList.remove('instant');
@@ -293,6 +414,8 @@
     ul.style.transform = ulEnd;
     indPlaced = true;
     indChip = chip;
+    indKey = key;
+    indTo = to;
   }
 
   function place(snap) {

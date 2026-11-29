@@ -127,7 +127,7 @@ check(!/rgba?\((?!var)/.test(css), 'islands.css: no raw colour, every one throug
   // Every rule in islands.css that sets `position` on the titlebar's direct children: none of them
   // may reach the absolutely placed ones (the plate, the highlight, its underline, tabfit.js's edge
   // buttons); a relative one there puts them in the row, after the caption buttons.
-  const absKids = ['isl-plate', 'tab-ind', 'tab-ul', 'strip-edge'];
+  const absKids = ['isl-plate', 'tab-ind-follow', 'tab-ind', 'tab-ul', 'strip-edge'];
   const rules = css.match(/#titlebar\s*>[^{]*\{[^}]*\bposition:\s*relative[^}]*\}/g) || [];
   check(rules.length >= 1, 'islands.css lifts the titlebar\'s flex items over the plate', rules.length);
   const leaks = rules.filter((r) => { const sel = r.slice(0, r.indexOf('{')); return absKids.some((k) => sel.indexOf('.' + k) < 0); });
