@@ -239,13 +239,19 @@
     nav: plate(navrow, 'nav'),
     tools: plate(navrow, 'tools'),
   };
-  var ind = null, ul = null, fol = null;
+  var ind = null, ul = null, fol = null, clip = null, clipSent = '';
   if (titlebar) {
+    // the clip: the strip's own box (islands.css: overflow hidden, the strip's fades), so the highlight
+    // of a chip half scrolled out ends at the strip's edge, never over its fade or the + after it
+    clip = document.createElement('span');
+    clip.className = 'tab-ind-clip';
+    clip.setAttribute('aria-hidden', 'true');
+    titlebar.insertBefore(clip, titlebar.firstChild.nextSibling);
     // the follow layer (a tab drag, chipShift above) holds the highlight and its underline
     fol = document.createElement('span');
     fol.className = 'tab-ind-follow';
     fol.setAttribute('aria-hidden', 'true');
-    titlebar.insertBefore(fol, titlebar.firstChild.nextSibling);
+    clip.appendChild(fol);
     ind = document.createElement('span');
     ind.className = 'tab-ind';
     ind.setAttribute('aria-hidden', 'true');
@@ -362,10 +368,21 @@
     var tb = titlebar.getBoundingClientRect(), cr = chip.getBoundingClientRect(), sr = tabstrip.getBoundingClientRect();
     // a chip scrolled out of the strip's view has no highlight to show
     if (cr.right <= sr.left || cr.left >= sr.right) { hideInd(); return; }
+    // the clip sits on the strip's box; one write per real change
+    var ck = [sr.left - tb.left, sr.top - tb.top, sr.width, sr.height].map(px).join(' ');
+    if (ck !== clipSent) {
+      clipSent = ck;
+      clip.style.left = px(sr.left - tb.left);
+      clip.style.top = px(sr.top - tb.top);
+      clip.style.width = px(sr.width);
+      clip.style.height = px(sr.height);
+    }
+    // everything below is in the clip's px: its origin (o) is the strip's top left
+    var o = sr;
     // in a drag the chip is drawn off its slot by its own transform: place on the slot, the follow layer does the rest
     var s = drag ? chipShift(window.getComputedStyle(chip).transform) : null;
     var slot = slotOf(cr, s), k = s ? s.a : 1;
-    var to = { x: slot.left - tb.left, y: slot.top - tb.top, w: slot.width, h: slot.height };
+    var to = { x: slot.left - o.left, y: slot.top - o.top, w: slot.width, h: slot.height };
     var title = chip.querySelector('.tab-title');
     var ux = null;
     if (title && title.firstChild) {
@@ -389,10 +406,10 @@
     var now = null, ulNow = null;
     if (!instant) {
       var ir = ind.getBoundingClientRect();
-      if (ir.width > 0) now = unfollow({ x: ir.left - tb.left, y: ir.top - tb.top, w: ir.width, h: ir.height }, f);
+      if (ir.width > 0) now = unfollow({ x: ir.left - o.left, y: ir.top - o.top, w: ir.width, h: ir.height }, f);
       if (followCss(f) !== followSent) {
         var ur = ul.getBoundingClientRect();
-        if (ur.width > 0) ulNow = unfollow({ x: ur.left - tb.left, y: ur.top - tb.top, w: ur.width, h: ur.height }, f);
+        if (ur.width > 0) ulNow = unfollow({ x: ur.left - o.left, y: ur.top - o.top, w: ur.width, h: ur.height }, f);
       }
     }
     var mv = indMove(instant ? null : now, to);

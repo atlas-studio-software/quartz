@@ -114,7 +114,7 @@ html .navrow {
    tabfit.js's two edge buttons, anchored on the strip's box) must stay out
    of the row, or they take width from it and the edge buttons land after
    the caption buttons instead of in their fades (taboverflow-e2e). */
-#titlebar > :not(.isl-plate, .tab-ind-follow, .tab-ind, .tab-ul, .strip-edge) { position: relative; z-index: 2; }
+#titlebar > :not(.isl-plate, .tab-ind-clip, .tab-ind-follow, .tab-ind, .tab-ul, .strip-edge) { position: relative; z-index: 2; }
 /* The design's tabs island: 32 tall, 3 of air round 26px chips 2 apart. The
    plate is the strip's own box (islands.js); tabfit.js takes the padding
    off the room it plans with. */
@@ -143,7 +143,20 @@ html .navrow {
    highlight is a FLIP (islands.js indMove), its width is never animated.
    Both sit in a follow layer: while a tab is dragged islands.js gives it
    the active chip's own transform every frame, so they are drawn where the
-   chip is; at rest it has none. It never transitions itself. */
+   chip is; at rest it has none. It never transitions itself.
+   Both layers sit in a clip on the strip's own box (islands.js places it):
+   a chip half scrolled out keeps its highlight inside the strip, faded as
+   the strip fades (chrome.css data-fade), never over the + after it. */
+.tab-ind-clip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
 .tab-ind-follow {
   position: absolute;
   left: 0;
