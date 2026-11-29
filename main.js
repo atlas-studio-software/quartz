@@ -4287,7 +4287,12 @@ ipcMain.handle('autopause:doctor', () => autoPause.doctor());
 //     simply slow comes back as { ok: false, reason } in plain English, exactly
 //     like the auto-pause calls above, because the new tab polls these.
 //   - 1500 ms, end to end. This is a loopback call on a single-threaded
-//     PowerShell listener: worth waiting for, never worth a stall.
+//     PowerShell listener: worth waiting for, never worth a stall. /now alone
+//     gets NOW_TIMEOUT_MS: a host reads Windows' media sessions afresh for each
+//     /now and may spend up to 2500 ms on it (autopause.js refreshWithin, the
+//     helper's own budget), so a shorter wait gave up on a host that was about
+//     to answer and the card said nothing was playing. The poll is one call in
+//     flight at a time, so a slow answer only spaces the polls out.
 //   - port discovery is autopause.js's, cache and all (its client is the one
 //     thing this file reaches past the public four for). A failed call forgets
 //     the cached port so the NEXT call re-probes the range rather than spending
@@ -4296,6 +4301,9 @@ ipcMain.handle('autopause:doctor', () => autoPause.doctor());
 
 /** One loopback round trip's whole budget. */
 const MEDIA_TIMEOUT_MS = 1500;
+
+/** /now's budget: the host's 2500 ms session read, plus the round trip. */
+const NOW_TIMEOUT_MS = 3000;
 
 /** Everything SMTC gives us a Try*Async for. 'previous' is accepted as 'prev'. */
 const MEDIA_CMDS = ['play', 'pause', 'toggle', 'next', 'prev'];
@@ -4398,11 +4406,11 @@ async function bridgeMediaPort() {
  * { ok: false, reason } answers (SMTC missing, 'held', 'bad cmd') come straight
  * back; everything that goes wrong on our side becomes one of the same shape.
  */
-async function bridgeCall(method, route, bodyObject) {
+async function bridgeCall(method, route, bodyObject, timeoutMs) {
   const port = await bridgeMediaPort();
   if (port == null) return { ok: false, reason: 'The Spotify bridge is not running' };
   const body = bodyObject == null ? null : JSON.stringify(bodyObject);
-  const answer = await bridgeJson(port, method, route, body, MEDIA_TIMEOUT_MS);
+  const answer = await bridgeJson(port, method, route, body, timeoutMs || MEDIA_TIMEOUT_MS);
   if (!answer.ok) {
     // It may simply have moved ports (a restart picks the first free one).
     try { autoPause._bridge.forget(); } catch { /* harness client, or none */ }
@@ -4416,7 +4424,7 @@ async function bridgeCall(method, route, bodyObject) {
 
 ipcMain.handle('media:now', async (event, artHash) => {
   if (!isChromeSender(event)) return { ok: false, reason: 'refused' };
-  return bridgeCall('GET', nowRoute(artHash), null);
+  return bridgeCall('GET', nowRoute(artHash), null, NOW_TIMEOUT_MS);
 });
 
 ipcMain.handle('media:control', async (event, cmd) => {

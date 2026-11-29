@@ -188,6 +188,8 @@ const TESTS = [
   // The Home's Now playing island says why it cannot see (no silent "Nothing playing") and shows a
   // playing session that sent no title by its app's name (music.js mediaPush + newtab.js in a vm).
   { name: 'media-island', file: 'tests/media-island-test.js' },
+  // main.js's media:now waits past the host's own session read (autopause.js refreshWithin) for its answer.
+  { name: 'now-budget', file: 'tests/now-budget-test.js' },
   // Markets' charts (stockchart.js): scale, labels in their own gutter, the crosshair, which ranges the data can show.
   { name: 'stockchart', file: 'stockchart-harness.js' },
   // The Home's Markets card sizes, S / M / L: the stored size's validation (absent = M, no migration), a save
