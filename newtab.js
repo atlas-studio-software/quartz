@@ -1254,6 +1254,7 @@ window.__music = function () {
 /*                         positionMs, durationMs, art,                 */
 /*                         canNext, canPrev })                          */
 /*     ok          the bridge answered at all                           */
+/*     reason      why not, in plain words, when ok is false            */
 /*     status      'playing' | 'paused' | 'stopped' | 'none'            */
 /*     art         base64 JPEG (or a data: URL), or null                */
 /*     canNext     the session offers that control                      */
@@ -1296,6 +1297,7 @@ const MEDIA_LIVE = { playing: true, paused: true };
 
 let mediaData = {
   ok: false,
+  reason: '',
   source: '',
   title: '',
   artist: '',
@@ -1330,14 +1332,31 @@ function mediaMs(value) {
 }
 
 /**
- * 'playing' | 'paused' | 'none'. A session with no title is nothing
- * playing however healthy it says it is: a tile with an empty first line
- * is worse than one that says so.
+ * The app a media session belongs to, from its source (a Windows AppUserModelID:
+ * 'Spotify.exe', 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify', a path to an
+ * exe). '' when it names nothing a person would recognise.
+ */
+function mediaAppName(source) {
+  let s = mediaText(source);
+  if (!s) return '';
+  s = s.slice(s.lastIndexOf('!') + 1);
+  s = s.slice(Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')) + 1);
+  s = s.replace(/\.exe$/i, '');
+  if (s.indexOf('.') >= 0) s = s.slice(s.lastIndexOf('.') + 1);
+  if (!/[a-z]/i.test(s) || /^[0-9A-F]{12,}$/.test(s)) return '';
+  return s;
+}
+
+/**
+ * 'playing' | 'paused' | 'none'. A playing or paused session counts even with
+ * no title (Windows did not read one in time, or the app sends none): the
+ * first line names its app instead, never "Nothing playing" while it plays.
+ * Only a session with neither a title nor a recognisable app is nothing.
  */
 function mediaState() {
   if (!mediaData.ok) return 'none';
   if (!MEDIA_LIVE[mediaData.status]) return 'none';
-  if (!mediaData.title) return 'none';
+  if (!mediaData.title && !mediaAppName(mediaData.source)) return 'none';
   return mediaData.status;
 }
 
@@ -1388,8 +1407,12 @@ function paintMedia() {
   const live = state !== 'none';
 
   if (mediaModule) mediaModule.setAttribute('data-media', state);
-  setText(mediaTitle, live ? mediaData.title : 'Nothing playing');
-  setText(mediaArtist, live ? mediaData.artist : '');
+  // Not seeing is not silence: when the chrome could not read what is playing
+  // the card says so, and why (no silent failures).
+  const blind = !mediaData.ok;
+  setText(mediaTitle, live ? (mediaData.title || mediaAppName(mediaData.source))
+    : (blind ? 'Can\u2019t see what\u2019s playing' : 'Nothing playing'));
+  setText(mediaArtist, live ? mediaData.artist : (blind ? (mediaData.reason || 'no answer') : ''));
   paintMediaArt();
 
   if (mediaToggle) {
@@ -1455,6 +1478,7 @@ window.__applyMedia = function (data) {
     /* A push with no `ok` at all is a push from something that answered:
        only an explicit false is the bridge saying it could not. */
     ok: (next.ok === undefined || next.ok === null) ? true : !!next.ok,
+    reason: mediaText(next.reason),
     source: mediaText(next.source),
     title: mediaText(next.title),
     artist: mediaText(next.artist),

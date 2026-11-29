@@ -275,8 +275,12 @@
    */
   function mediaFacts(answer) {
     var a = (answer && typeof answer === 'object') ? answer : {};
+    var ok = a.ok === true;
     return {
-      ok: a.ok === true,
+      ok: ok,
+      // why it could not see: main's own words (bridge not running, no answer in time) or the host's;
+      // the page says it instead of a plain "Nothing playing" (no silent failures)
+      reason: ok ? '' : (str(a.reason) || 'no answer'),
       source: str(a.source),
       title: str(a.title),
       artist: str(a.artist),
@@ -324,6 +328,7 @@
       art: keptArt,
       payload: {
         ok: facts.ok,
+        reason: facts.reason,
         source: facts.source,
         title: facts.title,
         artist: facts.artist,
