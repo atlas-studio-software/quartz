@@ -181,6 +181,8 @@ const TESTS = [
   { name: 'tabind-clip', file: 'tests/tabind-clip-test.js' },
   // ...and a slide under way moves with the strip's scroll (tabfit's reveal) and ends on its tab (the track layer).
   { name: 'tabind-scroll', file: 'tests/tabind-scroll-test.js' },
+  // The tab row's animations, byte for byte as before the highlight fixes: slide, FLIP, underline, lift-in, sink, drag, arrival.
+  { name: 'tab-motion-pin', file: 'tests/tab-motion-pin-test.js' },
   // Markets' charts (stockchart.js): scale, labels in their own gutter, the crosshair, which ranges the data can show.
   { name: 'stockchart', file: 'stockchart-harness.js' },
   // The Home's Markets card sizes, S / M / L: the stored size's validation (absent = M, no migration), a save
