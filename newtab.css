@@ -1,6 +1,12 @@
 @import url("tokens.css");
 @import url("favtile.css");
 
+/* The shades frost.js writes on each island (--film: the brightness check's film; --sep: the
+   separation layer) are registered numbers, so frost.js's shade fade can ease them (a Web Animation,
+   frost.js setShade). Not inherited: each panel paints only its own. */
+@property --film { syntax: '<number>'; inherits: false; initial-value: 0; }
+@property --sep { syntax: '<number>'; inherits: false; initial-value: 0; }
+
 /* ============================================================
    newtab.css — Quartz's Home (the new tab page).
 

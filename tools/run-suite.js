@@ -158,6 +158,9 @@ const TESTS = [
   { name: 'separation-islands', file: 'tests/separation-islands-test.js' },
   // The brightness check off (dimAuto false): no separation layer anywhere, no Settings row of its own.
   { name: 'separation-off', file: 'tests/separation-off-test.js' },
+  // An island's shade (--film, --sep) eases on a change instead of snapping (frost.js setShade, a Web
+  // Animation of the registered numbers), and the tab highlight, underline, lift-in, hover and press keep theirs.
+  { name: 'shade-fade', file: 'tests/shade-fade-test.js' },
   // The accent per theme (look-sync v2.2): light on the islands profile (189 = #083f49), dark as it was.
   { name: 'accent-light', file: 'tests/accent-light-test.js' },
   // The new tab's shortcut chips (app.js slice): a fresh profile does not show the Saved row twice.

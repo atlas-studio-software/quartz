@@ -44,6 +44,12 @@
   --frost-soft: none;
 }
 
+/* The shades frost.js writes on each island (--film: the brightness check's film; --sep: the
+   separation layer) are registered numbers, so frost.js's shade fade can ease them (a Web Animation,
+   frost.js setShade). Not inherited: each panel paints only its own. */
+@property --film { syntax: '<number>'; inherits: false; initial-value: 0; }
+@property --sep { syntax: '<number>'; inherits: false; initial-value: 0; }
+
 /* ---------- the frosted island ---------- */
 /* The design's .frost: the hover sheen on top (0 at rest), the separation
    layer (look-sync v2.3: --sep of --sep-rgb, frost.js; 0 = none), the film,

@@ -91,11 +91,17 @@ check(JSON.stringify(found) === JSON.stringify(want), 'the film is laid in islan
   check(/@import url\("tokens\.css"\)/.test(read('newtab.css')), 'newtab.css takes the tokens (the Home guest has the token too)');
 }
 
-/* ---- nothing animates the layer, nothing makes it a layer of its own ---- */
+/* ---- no CSS animates the layer, nothing makes it a layer of its own. Its one motion is frost.js's
+   shade fade (a one-shot Web Animation per change, tests/shade-fade-test.js), which needs --sep
+   registered as a number, not inherited. ---- */
 {
   for (const f of sheets) {
     const css = strip(read(f));
-    check(!/@property\s+--sep\b/.test(css), f + ': --sep is not a registered (animatable) property');
+    if (f === 'islands.css' || f === 'newtab.css') {
+      check(/@property\s+--sep\s*\{\s*syntax:\s*'<number>';\s*inherits:\s*false;\s*initial-value:\s*0;\s*\}/.test(css), f + ': --sep is a registered <number>, not inherited, 0 by default (for the shade fade)');
+    } else {
+      check(!/@property\s+--sep\b/.test(css), f + ': --sep is registered only by the two sheets that paint it');
+    }
     check(!/(transition|animation)[^;{}]*--sep\b/.test(css) && !/@keyframes[^{]*\{[^}]*--sep\b/.test(css), f + ': no transition or keyframes on --sep');
   }
   const pseudo = sheets.some((f) => rules(strip(read(f))).some((r) => /::?(before|after)/.test(r.sel) && /--sep\b/.test(r.body)));

@@ -434,6 +434,9 @@
     var panels = document.querySelectorAll(selector);
     var films = 0, seps = 0, count = 0;
     var sepRgbNone = SEP_RGB[light ? 'light' : 'dark'].join(' ');
+    // a theme flip repaints every colour at once: its shades snap with it (no fade between two themes' colours)
+    var themeNow = light ? 'light' : 'dark', themeFlipped = shadeTheme !== null && shadeTheme !== themeNow;
+    shadeTheme = themeNow;
     for (var i = 0; i < panels.length; i++) {
       var f = panels[i];
       if (!f.offsetWidth && !f.offsetHeight) continue;
@@ -457,11 +460,62 @@
       if (a > 0) films++;
       if (k > 0) seps++;
       var s = a.toFixed(2), ks = k.toFixed(2), krgb = lift && lift.sepRgb ? lift.sepRgb.join(' ') : sepRgbNone;
-      if (f.style.getPropertyValue('--film') !== s) f.style.setProperty('--film', s);
-      if (f.style.getPropertyValue('--sep') !== ks) f.style.setProperty('--sep', ks);
+      setShade(f, '--film', s, themeFlipped);
+      setShade(f, '--sep', ks, themeFlipped);
       if (f.style.getPropertyValue('--sep-rgb') !== krgb) f.style.setProperty('--sep-rgb', krgb);
     }
     st.panels = count; st.films = films; st.seps = seps;
+  }
+
+  /* The shade fade. A change of a panel's --film or --sep (the brightness check's film and the
+     separation layer, worked out again when a plate grows with the tabs, a button moves along the
+     strip, the picture or the Dim changes) eases instead of snapping. Both are registered <number>s
+     (@property in islands.css and newtab.css), so the Web Animations API interpolates them. It is a
+     Web Animation, not a CSS transition: a `transition` on .frost would replace the transition lists
+     the island buttons already declare for their own hover and press. The inline value is written
+     first, so the end state is right whatever happens to the animation, and the fade runs from the
+     value drawn NOW, so a change in the middle of a fade carries on from where it is. It runs once
+     per change and never at rest. It snaps, as before, on a panel's first value, on a theme flip,
+     under reduced motion and where element.animate is missing. Its length is the motion token
+     --m-dur-xs (240 ms; 0.01 ms under reduced motion), on --m-ease-look. */
+  var SHADE_MS = 240;                                // --m-dur-xs when the token can not be read
+  var SHADE_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)'; // --m-ease-look
+  var shadeTheme = null;
+  var shadeAnims = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function shadeReduced() {
+    try { return !!(typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
+  }
+  function shadeMs() {
+    var t = '';
+    try { t = String(getComputedStyle(docEl).getPropertyValue('--m-dur-xs') || '').trim(); } catch (e) { t = ''; }
+    var m = /^([0-9.]+)(ms|s)$/.exec(t);
+    return m ? parseFloat(m[1]) * (m[2] === 's' ? 1000 : 1) : SHADE_MS;
+  }
+  function setShade(f, name, value, snap) {
+    var old = f.style.getPropertyValue(name);
+    if (old === value) return;
+    var runs = shadeAnims ? shadeAnims.get(f) : null;
+    var from = old;
+    if (runs && runs[name]) {
+      // mid-fade: start from what is drawn now, then stop the old fade
+      try { var drawn = String(getComputedStyle(f).getPropertyValue(name) || '').trim(); if (drawn !== '' && isFinite(parseFloat(drawn))) from = drawn; } catch (e) { /* the inline value */ }
+      try { runs[name].cancel(); } catch (e) { /* already gone */ }
+      runs[name] = null;
+    }
+    f.style.setProperty(name, value);
+    if (snap || old === '' || !isFinite(parseFloat(from)) || typeof f.animate !== 'function' || shadeReduced()) return;
+    var ms = shadeMs();
+    if (!(ms > 1)) return;
+    var k0 = {}, k1 = {};
+    k0[name] = from; k1[name] = value;
+    try {
+      var an = f.animate([k0, k1], { duration: ms, easing: SHADE_EASE });
+      if (shadeAnims) {
+        if (!runs) { runs = {}; shadeAnims.set(f, runs); }
+        runs[name] = an;
+        an.onfinish = function () { if (runs[name] === an) runs[name] = null; };
+      }
+    } catch (e) { /* the value is already set: it snaps, as before */ }
   }
 
   function queue() {

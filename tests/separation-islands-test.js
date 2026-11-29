@@ -123,8 +123,9 @@ function verify(page, chrome, theme, label) {
     const code = fjs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
     const at = (s) => code.indexOf(s);
     const place = at('function place()'), queue = at('function queue()');
-    const writesSep = code.split("f.style.setProperty('--sep', ").length - 1, writesRgb = code.split("f.style.setProperty('--sep-rgb', ").length - 1;
-    const i = at("f.style.setProperty('--sep', "), j = at("f.style.setProperty('--sep-rgb', "), k = at("f.style.setProperty('--film', ");
+    // --film and --sep go through setShade (the shade fade, tests/shade-fade-test.js); --sep-rgb is written as is
+    const writesSep = code.split("setShade(f, '--sep', ").length - 1, writesRgb = code.split("f.style.setProperty('--sep-rgb', ").length - 1;
+    const i = at("setShade(f, '--sep', "), j = at("f.style.setProperty('--sep-rgb', "), k = at("setShade(f, '--film', ");
     check(writesSep === 1 && writesRgb === 1 && place > 0 && [i, j, k].every((x) => x > place && x < queue),
       "frost.js writes --sep and --sep-rgb once each, in place() beside --film", { writesSep, writesRgb });
     check(!/setInterval|setTimeout\(\s*place|requestAnimationFrame\(\s*function\s+tick/.test(code), 'frost.js has no timer or animation loop for the islands');
