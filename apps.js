@@ -318,7 +318,7 @@ function appIdExeBase(appId) {
   const id = typeof appId === 'string' ? appId.trim() : '';
   if (!id || id.indexOf('!') !== -1) return null;      // packaged: not a path
   if (!/\.exe$/i.test(id)) return null;
-  // CapCut's AppID arrives dot-separated ('c:.users.owens...capcut.exe').
+  // CapCut's AppID arrives dot-separated ('c:.users.you...capcut.exe').
   const normalized = id.indexOf('\\') === -1 && id.indexOf('.') !== -1
     ? id.replace(/\./g, '\\').replace(/\\exe$/i, '.exe')
     : id;
