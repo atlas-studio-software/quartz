@@ -1043,6 +1043,37 @@ function handleHomeLine(tab, viewEl, text) {
   return true;
 }
 
+/*
+ * The Home clock's scrim at its cap (clockink.js, newtab.js clockInk): one
+ * line `newtab:clock-ink {"side","scrim","short":[{id,ratio,floor}]}` per
+ * change, written to quartz.log by log.js in its own words. Checked here:
+ * only the three pieces, numbers only, never text from the page.
+ */
+const CLOCK_INK_PREFIX = 'newtab:clock-ink ';
+function parseClockInkLine(text) {
+  if (typeof text !== 'string') return null;
+  const line = text.trim();
+  if (line.indexOf(CLOCK_INK_PREFIX) !== 0 || line.length > 1024) return null;
+  let msg = null;
+  try { msg = JSON.parse(line.slice(CLOCK_INK_PREFIX.length)); } catch (err) { return null; }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return null;
+  if (msg.side !== 'light' && msg.side !== 'dark') return null;
+  const scrim = Number(msg.scrim);
+  if (!Number.isFinite(scrim) || scrim < 0 || scrim > 1) return null;
+  const ids = ['time', 'period', 'date'];
+  const short = (Array.isArray(msg.short) ? msg.short : []).filter((x) => x && ids.indexOf(x.id) >= 0
+    && Number.isFinite(Number(x.ratio)) && Number.isFinite(Number(x.floor))).slice(0, 3)
+    .map((x) => ({ id: x.id, ratio: Math.round(Number(x.ratio) * 100) / 100, floor: Number(x.floor) }));
+  return short.length ? { side: msg.side, scrim: scrim, short: short } : null;
+}
+function handleClockInkLine(tab, viewEl, text) {
+  if (!tab || tab.viewEl !== viewEl || !isNewTabUrl(tab.url)) return false;
+  const m = parseClockInkLine(text);
+  if (!m) return false;
+  logEvent('clock-ink', m);
+  return true;
+}
+
 /* ------------------------------------------------------------------ */
 /* The new-tab Markets card size                                       */
 /* ------------------------------------------------------------------ */
@@ -12386,6 +12417,11 @@ function wireViewEvents(tab) {
   // answered on window.__applyHomeLayout with the stored layout and an ack.
   viewEl.addEventListener('console-message', (event) => {
     handleHomeLine(tab, viewEl, event && event.message);
+  });
+
+  // ...and one line when its clock's scrim is at the cap, `newtab:clock-ink {json}`, for quartz.log.
+  viewEl.addEventListener('console-message', (event) => {
+    handleClockInkLine(tab, viewEl, event && event.message);
   });
 
   // ...and to size its Markets card, `newtab:markets {json}`, answered on

@@ -48,6 +48,9 @@ const UI_ERROR_WORDS = {
   'background-image': 'Settings could not use the picked picture as the background',
 };
 const UI_ERROR_LINES_PER_RUN = 20;
+// The Home clock's scrim at its cap (log:event kind 'clock-ink'): its pieces, in words.
+const CLOCK_PIECES = { time: 'the time', period: 'AM/PM', date: 'the date' };
+const CLOCK_INK_LINES_PER_RUN = 20;
 /** How long a guest's 'responsive' waits to see whether it was really a close (log.js watchGuest). */
 const RESPONSIVE_SETTLE_MS = 1000;
 
@@ -314,7 +317,7 @@ function createQuartzLog(opts) {
   const writer = makeRotatingFile(o.fs, o.file, { maxBytes: o.maxBytes, keep: o.keep, now: o.now, clock: o.clock, say: o.say });
   const scrub = makeScrubber(o.home, o.user);
   const startedAt = o.clock();
-  const run = { tabCrashes: 0, windowCrashes: 0, childGone: 0, hangs: 0, failedLoads: 0, slept: 0, woke: 0, warnings: 0, errors: 0, uiErrors: 0 };
+  const run = { tabCrashes: 0, windowCrashes: 0, childGone: 0, hangs: 0, failedLoads: 0, slept: 0, woke: 0, warnings: 0, errors: 0, uiErrors: 0, clockInk: 0 };
   let windowFails = new Map(); // words -> count since the last check
   let windowFailLines = 0;
   let windowFailExtra = 0;
@@ -482,6 +485,20 @@ function createQuartzLog(opts) {
       return line(`${what}. The error was: ${oneLine(String(detail == null ? '' : detail).replace(/\s+/g, ' ').trim(), 240) || 'no error text was given'}`
         + (run.uiErrors === UI_ERROR_LINES_PER_RUN ? ' (Further errors like this one this run are not written.)' : ''));
     },
+
+    /** The Home clock's scrim reached its cap and a piece still misses its floor (clockink.js; once per change). */
+    clockInk({ side, scrim, short }) {
+      const s = side === 'dark' ? 'dark' : side === 'light' ? 'light' : '';
+      const a = Number(scrim);
+      const ids = Array.isArray(short) ? short.filter((x) => x && Object.prototype.hasOwnProperty.call(CLOCK_PIECES, x.id)
+        && Number.isFinite(Number(x.ratio)) && Number.isFinite(Number(x.floor))) : [];
+      if (!s || !Number.isFinite(a) || !ids.length) return false;
+      run.clockInk++;
+      if (run.clockInk > CLOCK_INK_LINES_PER_RUN) return false;
+      return line(`Home clock: ${s} ink with its scrim at the cap ${a.toFixed(2)} still misses the floor for `
+        + ids.slice(0, 3).map((x) => `${CLOCK_PIECES[x.id]} (${Number(x.ratio).toFixed(2)}:1, floor ${Number(x.floor)}:1)`).join(', ')
+        + (run.clockInk === CLOCK_INK_LINES_PER_RUN ? ' (Further lines like this one this run are not written.)' : ''));
+    },
   };
 }
 
@@ -522,6 +539,7 @@ function install(deps) {
     else if (p.kind === 'tab-sleep-skipped') log.tabSleepSkipped({ url, reason: oneLine(p.reason, 120) });
     else if (p.kind === 'tab-woke') log.tabWoke({ url, sleptMs: Number(p.sleptMs) });
     else if (p.kind === 'ui-error') log.uiError({ where: String(p.where || ''), detail: oneLine(p.detail, 240) });
+    else if (p.kind === 'clock-ink') log.clockInk({ side: p.side, scrim: p.scrim, short: p.short });
   });
 
   d.app.on('child-process-gone', (_e, details) => log.childGone(details || {}));
