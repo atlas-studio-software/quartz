@@ -960,8 +960,18 @@ function paintClock() {
   const parts = clockParts(now);
   setText(clockTime, parts.time);
   setText(clockPeriod, parts.period);
-  setText(clockDate, clockDateText(now));
+  const date = clockDateText(now);
+  if (clockDate && clockDate.textContent !== date) {
+    setText(clockDate, date);
+    // The date is a block as wide as its column, so no ResizeObserver sees its text grow or shrink:
+    // a new day whose text has another width re-decides the ink (clockInk below).
+    const box = clockInkBox(clockDate);
+    const w = box ? Math.round(box.w) : 0;
+    if (clockDateWidth !== null && w !== clockDateWidth) clockInkSoon('tick');
+    clockDateWidth = w;
+  }
 }
+let clockDateWidth = null;
 
 function scheduleClock() {
   if (clockTimer) clearTimeout(clockTimer);
@@ -985,6 +995,202 @@ function refreshClock() {
   paintClock();
   scheduleClock();
 }
+
+/* ------------------------------------------------------------------ */
+/* The clock's ink from the picture (the clock-ink spec)               */
+/*                                                                     */
+/* clockink.js decides (pure): light or dark ink for the whole block,  */
+/* and a scrim behind it only below a contrast floor. This part reads  */
+/* the ground and paints the answer. The ground under each piece's ink */
+/* box is the light blurred copy frost.js already holds (8 x 5         */
+/* samples), x (1 - Dim), with the chrome's top shade over it: never a */
+/* screen capture. It decides only when the ground or the boxes        */
+/* changed: a new picture or Dim (a Dim drag on its release), the     */
+/* picture's place, the check switch, a resize when it ends, a piece   */
+/* placed, the boxes' size (a minute tick that changes a width, a font */
+/* size). Never per frame, and not on a theme flip: nothing under the  */
+/* text changed.                                                       */
+/* ------------------------------------------------------------------ */
+
+const clockModule = document.getElementById('mod-clock');
+const clockScrim = clockModule ? clockModule.querySelector('.clock-scrim') : null;
+const CLOCK_INK_KEY = 'quartz.home.clockInk';      // the last side, so a re-drawn block starts on it
+const CLOCK_INK_SETTLE_MS = 150;                   // events that come together are one decision
+const CLOCK_INK_RESIZE_MS = 250;                   // a resize decides when it has ended
+const CLOCK_PICTURE_FADE_MS = 280;                 // backdrop.css bg-home-in: the picture's own cross-fade
+const CLOCK_SCRIM_PAD = 16;                        // the scrim: the boxes + 16 px at full alpha,
+const CLOCK_SCRIM_FEATHER = 24;                    // feathered over a further 24 px (newtab.css blur(8px) from its middle)
+const CLOCK_SHADE = { alpha: 0.28, reach: 180 };   // backdrop.css .backdrop::after: 0.28 at its top, 0 at 180 px
+
+let clockInkLast = null;                           // { side, logKey } of the last decision
+let clockInkTimer = 0;
+let clockInkWhy = [];
+let clockInkDecision = null;
+let clockInkCount = 0;
+let clockScrimShown = 0;
+let clockInkGrounded = false;                     // a decision has read the picture under the block
+try {
+  const s = window.localStorage ? window.localStorage.getItem(CLOCK_INK_KEY) : null;
+  if (s === 'light' || s === 'dark') clockInkLast = { side: s, logKey: '' };
+} catch (err) { /* no storage: the first paint takes the better side */ }
+if (clockModule && clockInkLast && clockInkLast.side === 'dark') clockModule.setAttribute('data-ink', 'dark');
+
+/** Ask for a decision; events that come together are one. */
+function clockInkSoon(why, wait) {
+  if (clockInkWhy.indexOf(why) < 0) clockInkWhy.push(why);
+  if (clockInkTimer) clearTimeout(clockInkTimer);
+  clockInkTimer = setTimeout(function () { clockInkTimer = 0; decideClockInk(); }, wait || CLOCK_INK_SETTLE_MS);
+}
+
+/** A piece's ink box: its text's own extent, inside its element. */
+function clockInkBox(el) {
+  if (!el || !el.textContent || !el.textContent.trim() || !el.offsetParent) return null;
+  const outer = el.getBoundingClientRect();
+  let r = outer;
+  try {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    r = range.getBoundingClientRect();
+  } catch (err) { r = outer; }
+  const left = Math.max(r.left, outer.left), right = Math.min(r.right, outer.right);
+  const top = Math.max(r.top, outer.top), bottom = Math.min(r.bottom, outer.bottom);
+  return right - left >= 1 && bottom - top >= 1 ? { x: left, y: top, w: right - left, h: bottom - top } : null;
+}
+
+function clockShadeRgb() {
+  const v = String(getComputedStyle(document.documentElement).getPropertyValue('--shade-rgb') || '').trim().split(/\s+/).map(Number);
+  return v.length === 3 && v.every(function (n) { return isFinite(n); }) ? v : [8, 10, 12];
+}
+
+function decideClockInk() {
+  const why = clockInkWhy;
+  clockInkWhy = [];
+  if (!clockModule || !homePieceVisible('clock')) return;
+  const F = window.Frost, CK = window.ClockInk;
+  if (!CK || typeof CK.decide !== 'function' || !F || typeof F.ground !== 'function') {
+    clockModule.removeAttribute('data-ink');
+    clockModule.title = !CK ? "The clock's ink is not read from the picture: clockink.js did not load, so it keeps the light ink"
+      : "The clock's ink is not read from the picture: frost.js did not load, so it keeps the light ink";
+    return;
+  }
+  const g = F.ground();
+  // A Dim drag still previewing: decide on its release (the chrome says when).
+  if (g.held) { why.forEach(function (w) { if (clockInkWhy.indexOf(w) < 0) clockInkWhy.push(w); }); return; }
+  const shadeRgb = clockShadeRgb();
+  const pieces = [];
+  const els = [['time', clockTime], ['period', clockPeriod], ['date', clockDate]];
+  const boxes = [];
+  for (let i = 0; i < els.length; i += 1) {
+    const box = clockInkBox(els[i][1]);
+    if (!box) continue;
+    boxes.push(box);
+    const got = g.ready && typeof F.samplesAt === 'function' ? F.samplesAt(box) : null;
+    const ground = [];
+    if (got) {
+      for (let k = 0; k < got.samples.length; k += 1) {
+        const y = got.points[k].y - g.shade.top;
+        const a = g.shade.on && y >= 0 ? CLOCK_SHADE.alpha * Math.max(0, 1 - y / CLOCK_SHADE.reach) : 0;
+        ground.push(CK.groundOf(got.samples[k], g.dim, a, shadeRgb));
+      }
+    }
+    pieces.push({ id: els[i][0], floor: CK.FLOOR[els[i][0]], ground: ground });
+  }
+  const d = CK.decide({ check: g.check, last: clockInkLast, pieces: pieces });
+  clockInkDecision = { side: d.side, scrim: d.scrim, capped: d.capped, met: d.met, scores: d.scores, figures: d.figures,
+                       check: d.check, reason: d.reason, why: why.slice(), at: Date.now() };
+  clockInkCount += 1;
+  if (d.log) {
+    const short = Object.keys(d.figures).filter(function (id) { return d.figures[id].scrimmed < CK.FLOOR[id]; })
+      .map(function (id) { return { id: id, ratio: d.figures[id].scrimmed, floor: CK.FLOOR[id] }; });
+    console.log('newtab:clock-ink ' + JSON.stringify({ side: d.side, scrim: d.scrim, short: short }));
+  }
+  if (!clockInkLast || clockInkLast.side !== d.side) {
+    try { if (window.localStorage) window.localStorage.setItem(CLOCK_INK_KEY, d.side); } catch (err) { /* the next paint decides again */ }
+  }
+  clockInkLast = { side: d.side, logKey: d.logKey };
+  const grounded = pieces.some(function (p) { return p.ground.length > 0; });
+  paintClockInk(d, boxes, why.indexOf('picture') >= 0, grounded && !clockInkGrounded);
+  if (grounded) clockInkGrounded = true;
+}
+
+/** Colour, lift and scrim in one go; they fade together (newtab.css --clock-fade). */
+function paintClockInk(d, boxes, byPicture, first) {
+  clockModule.title = '';
+  clockModule.removeAttribute('title');
+  // The first decision that reads the picture lands at once (the block is only appearing); a new picture's
+  // change takes the picture's own cross-fade; anything else --dur-slow (newtab.css).
+  if (first) clockModule.style.setProperty('--clock-fade', '0s');
+  else if (byPicture) clockModule.style.setProperty('--clock-fade', CLOCK_PICTURE_FADE_MS + 'ms');
+  else clockModule.style.removeProperty('--clock-fade');
+  if (clockScrim) placeClockScrim(boxes);
+  const a = d.scrim > 0 ? d.scrim : 0;
+  if (clockScrim && a > 0 && clockScrim.hidden) {
+    clockScrim.hidden = false;
+    void getComputedStyle(clockScrim).opacity;   // start the fade from 0, not from display: none
+  }
+  if (d.side === 'dark') clockModule.setAttribute('data-ink', 'dark'); else clockModule.removeAttribute('data-ink');
+  clockModule.style.setProperty('--clock-scrim', a.toFixed(2));
+  if (clockScrim && a === 0) {
+    const was = clockScrimShown;
+    if (!was) clockScrim.hidden = true;
+    else setTimeout(function () { if (clockScrimShown === 0) clockScrim.hidden = true; }, (byPicture ? CLOCK_PICTURE_FADE_MS : 200) + 50);
+  }
+  clockScrimShown = a;
+}
+
+/**
+ * The scrim's box: the pieces' boxes + 16 px + the 24 px feather, cut back on
+ * any side where an island is nearer, so it never reaches one. Its rounded
+ * rect sits at the middle of the feather and the blur spreads it.
+ */
+function placeClockScrim(boxes) {
+  if (!boxes.length) return;
+  const m = clockModule.getBoundingClientRect();
+  const u = { l: Infinity, t: Infinity, r: -Infinity, b: -Infinity };
+  boxes.forEach(function (b) { u.l = Math.min(u.l, b.x); u.t = Math.min(u.t, b.y); u.r = Math.max(u.r, b.x + b.w); u.b = Math.max(u.b, b.y + b.h); });
+  const reach = CLOCK_SCRIM_PAD + CLOCK_SCRIM_FEATHER;
+  const o = { l: u.l - reach, t: u.t - reach, r: u.r + reach, b: u.b + reach };
+  const islands = document.querySelectorAll('.frost');
+  for (let i = 0; i < islands.length; i += 1) {
+    const el = islands[i];
+    if (el === clockModule || (!el.offsetWidth && !el.offsetHeight)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.right <= o.l || r.left >= o.r || r.bottom <= o.t || r.top >= o.b) continue;
+    if (r.top >= u.b) o.b = Math.min(o.b, r.top);
+    else if (r.bottom <= u.t) o.t = Math.max(o.t, r.bottom);
+    else if (r.left >= u.r) o.r = Math.min(o.r, r.left);
+    else if (r.right <= u.l) o.l = Math.max(o.l, r.right);
+  }
+  const core = CLOCK_SCRIM_PAD + CLOCK_SCRIM_FEATHER / 2;
+  const px = function (v) { return v.toFixed(1) + 'px'; };
+  const s = clockScrim.style;
+  s.setProperty('--scrim-x', px(o.l - m.left));
+  s.setProperty('--scrim-y', px(o.t - m.top));
+  s.setProperty('--scrim-w', px(Math.max(0, o.r - o.l)));
+  s.setProperty('--scrim-h', px(Math.max(0, o.b - o.t)));
+  s.setProperty('--core-x', px(u.l - core - o.l));
+  s.setProperty('--core-y', px(u.t - core - o.t));
+  s.setProperty('--core-w', px(u.r - u.l + 2 * core));
+  s.setProperty('--core-h', px(u.b - u.t + 2 * core));
+}
+
+// What re-decides (never per frame; a theme flip is not here on purpose).
+document.addEventListener('frostground', function (ev) {
+  const changed = (ev && ev.detail && ev.detail.changed) || [];
+  changed.forEach(function (c) { clockInkSoon(c === 'held' ? 'dim' : c); });
+});
+window.addEventListener('resize', function () { clockInkSoon('resize', CLOCK_INK_RESIZE_MS); });
+if (typeof ResizeObserver === 'function') {
+  try {
+    const ro = new ResizeObserver(function () { clockInkSoon('boxes'); });
+    [clockTime, clockPeriod, clockDate].forEach(function (el) { if (el) ro.observe(el); });
+  } catch (err) { /* the other events still decide */ }
+}
+/** For tests and look-shots: the last decision and how many there were. */
+window.__clockInk = function () {
+  return { decision: clockInkDecision, count: clockInkCount, side: clockModule && clockModule.getAttribute('data-ink') === 'dark' ? 'dark' : 'light',
+           scrim: clockModule ? clockModule.style.getPropertyValue('--clock-scrim') || '0' : '0' };
+};
 
 /* ------------------------------------------------------------------ */
 /* The session readout                                                 */
@@ -4945,12 +5151,13 @@ function frostHome() {
   const clock = document.getElementById('mod-clock');
   if (clock && clock.classList.contains('frost')) clock.classList.remove('frost');
   if (window.Frost && typeof window.Frost.refresh === 'function') window.Frost.refresh();
+  clockInkSoon('layout');   // a piece placed, dragged or nudged has landed: the clock's ground may have moved
 }
 
 /** A piece was shown, hidden or moved: start, stop or resize its work. */
 function homePieceMoved(id, visible) {
   if (id === 'clock') {
-    if (visible) refreshClock();
+    if (visible) { refreshClock(); clockInkSoon('shown'); }
     else if (clockTimer) { clearTimeout(clockTimer); clockTimer = 0; }
   } else if (id === 'media') {
     refreshMedia();          // scheduleMediaTick() reads homePieceVisible()

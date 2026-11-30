@@ -64,6 +64,7 @@
      on a minute-aligned timeout in newtab.js, never per second. -->
 <section id="mod-clock" class="module module-clock" aria-label="Clock"
          data-piece="clock" data-kind="card">
+  <span class="clock-scrim" aria-hidden="true"></span>
   <p class="mod-time">
     <span id="clock-time" class="mod-time-value">--:--</span>
     <span id="clock-period" class="mod-time-period"></span>
@@ -506,6 +507,8 @@
 <script src="looksync/wash.browser.js"></script>
 <script src="brightcheck.js"></script>
 <script src="frost.js"></script>
+<!-- The clock's ink from the picture under it (clockink.js, pure; newtab.js samples and paints). -->
+<script src="clockink.js"></script>
 <!-- Markets' charts (the box chart and the big one): one drawing, pure, tested by stockchart-harness.js. -->
 <script src="stockchart.js"></script>
 <script src="newtab.js"></script>

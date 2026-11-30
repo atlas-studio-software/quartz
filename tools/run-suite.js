@@ -193,6 +193,8 @@ const TESTS = [
   // The Home clock's ink from the picture (clockink.js decide, pure): one side for the block, the 0.5:1
   // margin, the scrim's .04 steps and .48 cap with its log line, the Brightness check off.
   { name: 'clockink', file: 'tests/clockink-test.js' },
+  // ...and wired: the page, the tokens and CSS, newtab.js's events, frost.js's samples, the cap's log line.
+  { name: 'clockink-wire', file: 'tests/clockink-wire-test.js' },
   // Markets' charts (stockchart.js): scale, labels in their own gutter, the crosshair, which ranges the data can show.
   { name: 'stockchart', file: 'stockchart-harness.js' },
   // The Home's Markets card sizes, S / M / L: the stored size's validation (absent = M, no migration), a save

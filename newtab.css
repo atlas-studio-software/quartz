@@ -843,12 +843,30 @@ html.home-measure .home { grid-template-rows: calc(100vh - 24px - 12px); }   /* 
    text inside the cards. Light ink with the design's text lift in both
    themes: the picture does not change with the theme, so neither does
    bare text on it. */
+/* The ink comes from the picture (the clock-ink spec; clockink.js decides,
+   newtab.js clockInk paints): light #EEF6F7 by default, data-ink="dark"
+   #0F1E21 over a pale ground, the same in both themes; the time, AM/PM and
+   date always share one side, all at full strength. The lift flips with
+   the ink. Below a contrast floor a soft scrim (.clock-scrim, alpha
+   --clock-scrim) sits behind the text only. A change fades colour, lift and
+   scrim together over --clock-fade (newtab.js sets the picture's own
+   cross-fade length when a new picture caused it); nothing moves. */
 .module-clock {
   width: auto;
   padding: 8px 16px 4px;
   border: 0;
   background: none;
   box-shadow: none;
+  isolation: isolate;                    /* the scrim (z-index -1) stays inside, under the text */
+  --clock-ink: var(--look-text);
+  --clock-lift: var(--text-lift);
+  --clock-scrim-rgb: var(--scrim-shade-rgb);
+  --clock-fade: var(--dur-slow);
+}
+.module-clock[data-ink="dark"] {
+  --clock-ink: var(--look-ink);
+  --clock-lift: var(--text-lift-paper);
+  --clock-scrim-rgb: var(--scrim-paper-rgb);
 }
 .module-clock.frost { background: none; box-shadow: none; text-shadow: none; }
 
@@ -857,19 +875,21 @@ html.home-measure .home { grid-template-rows: calc(100vh - 24px - 12px); }   /* 
   align-items: baseline;
   gap: 0;
   margin: 0;
-  color: var(--look-text);
+  color: var(--clock-ink);
   font: 300 var(--look-fs-hero)/0.95 var(--font-display);
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
-  text-shadow: var(--text-lift);
+  text-shadow: var(--clock-lift);
+  transition: color var(--clock-fade) var(--m-ease-look), text-shadow var(--clock-fade) var(--m-ease-look);
 }
 
 .mod-time-value { color: inherit; }
 
-/* AM/PM, and empty in a 24-hour locale — newtab.js asks Intl which it is. */
+/* AM/PM, and empty in a 24-hour locale — newtab.js asks Intl which it is.
+   The date's ink at full strength (it is held to the date's floor). */
 .mod-time-period {
   margin-left: 8px;
-  color: var(--look-text-2);
+  color: inherit;
   font-size: var(--look-fs-xl);
   font-weight: 400;
   letter-spacing: 0;
@@ -878,13 +898,47 @@ html.home-measure .home { grid-template-rows: calc(100vh - 24px - 12px); }   /* 
 
 .mod-date {
   margin: 8px 0 0;
-  color: var(--look-text-2);
+  color: var(--clock-ink);
   font-size: var(--look-fs-l);
   font-variant-numeric: tabular-nums;
-  text-shadow: var(--text-lift);
+  text-shadow: var(--clock-lift);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: color var(--clock-fade) var(--m-ease-look), text-shadow var(--clock-fade) var(--m-ease-look);
+}
+
+/* The scrim: newtab.js places this box (the pieces' ink boxes + 16 px + a
+   24 px feather, cut back where an island is near) and its ::before (the
+   rounded rect, blurred into the feather). Static; only its opacity and
+   colour fade on a change. */
+.clock-scrim {
+  position: absolute;
+  z-index: -1;
+  left: var(--scrim-x, 0);
+  top: var(--scrim-y, 0);
+  width: var(--scrim-w, 0);
+  height: var(--scrim-h, 0);
+  overflow: hidden;
+  pointer-events: none;
+  opacity: var(--clock-scrim, 0);
+  transition: opacity var(--clock-fade) var(--m-ease-look);
+}
+.clock-scrim::before {
+  content: "";
+  position: absolute;
+  left: var(--core-x, 0);
+  top: var(--core-y, 0);
+  width: var(--core-w, 0);
+  height: var(--core-h, 0);
+  border-radius: var(--look-r-l);   /* the design's card corners */
+  background: rgb(var(--clock-scrim-rgb));
+  filter: blur(8px);
+  transition: background-color var(--clock-fade) var(--m-ease-look);
+}
+.clock-scrim[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .mod-time, .mod-date, .clock-scrim, .clock-scrim::before { transition: none; }
 }
 
 /* The design's narrower windows (1024-1279): the clock drops to 76px so
