@@ -4,7 +4,11 @@
 //   1. Over a dark picture (Dark water) the block takes the light ink; over Peaks in cloud, the dark ink
 //      (the clock-ink spec, section 6: light 1.98 / dark 6.13 there at 1536 x 864).
 //   2. Every decision read the ground (both scores), the side is the better one or kept by the 0.5:1
-//      margin, and time, AM/PM and date are painted that one ink, at full strength.
+//      margin, and time, AM/PM and date are painted that one ink, at full strength. A picture's decision
+//      is one made after that picture's ground reached the Home (Frost.ground().rev moved), and what is
+//      painted is compared with the LAST decision once none has come for 700 ms: a decision made before the
+//      new ground arrived (the page's first one, on whatever was up before) is not the picture's.
+//      Every decision is logged with its time (an in-page timeline polled every 16 ms).
 //   3. The scrim's box never reaches an island.
 //   4. A theme flip decides nothing (the count stays) and keeps the ink.
 //   5. A Dim drag (LookSync.previewGlass) decides nothing while it is held, and decides on its release.
@@ -38,6 +42,15 @@ run('clockink-e2e', async ({ check, launch, say }) => {
     check(!!g, 'the Home guest is up');
     if (!g) return;
     const ink = () => g.ev('window.__clockInk ? window.__clockInk() : null');
+    // The timeline: every decision (by its own time stamp) and every new ground rev, in page time. Decisions
+    // are at least the 150 ms settle apart, so a 16 ms poll sees each one.
+    await g.ev("(() => { if (window.__ckLine) return 1; const line = window.__ckLine = []; let lastAt = null, lastRev = null;" +
+      " setInterval(() => { const F = window.Frost, k = window.__clockInk && window.__clockInk(); const gr = F && F.ground ? F.ground() : null;" +
+      " const rev = gr && gr.ready ? gr.rev : null; if (rev !== lastRev) { lastRev = rev; line.push({ t: Date.now(), rev }); }" +
+      " if (k && k.decision && k.decision.at !== lastAt) { lastAt = k.decision.at; const mod = document.getElementById('mod-clock');" +
+      " line.push({ t: Date.now(), at: k.decision.at, count: k.count, side: k.decision.side, scrim: k.decision.scrim, light: k.decision.scores && k.decision.scores.light, dark: k.decision.scores && k.decision.scores.dark," +
+      " fade: k.decision.fade, why: k.decision.why, rev, painted: mod ? mod.style.getPropertyValue('--clock-scrim') : null }); } }, 16); return 1; })()");
+    const line = () => g.ev('(window.__ckLine || []).slice()').catch(() => []);
     const until = async (pred, ms) => { const t0 = Date.now(); let m = null; while (Date.now() - t0 < ms) { m = await ink().catch(() => null); if (m && pred(m)) return m; await sleep(150); } return m; };
     const painted = () => g.ev("(() => { const col = (id) => getComputedStyle(document.getElementById(id)).color; const s = document.querySelector('#mod-clock .clock-scrim'); return { time: col('clock-time'), period: col('clock-period'), date: col('clock-date'), periodText: document.getElementById('clock-period').textContent, ink: document.getElementById('mod-clock').getAttribute('data-ink'), scrim: document.getElementById('mod-clock').style.getPropertyValue('--clock-scrim'), scrimHidden: !!(s && s.hidden) }; })()");
     const scrimHits = () => g.ev("(() => { const m = document.getElementById('mod-clock').getBoundingClientRect(); const s = document.querySelector('#mod-clock .clock-scrim'); const v = (n) => parseFloat(s.style.getPropertyValue(n)) || 0;" +
@@ -46,11 +59,41 @@ run('clockink-e2e', async ({ check, launch, say }) => {
       " return { box: [box.l, box.t, box.r - box.l, box.b - box.t].map(Math.round), hits }; })()");
     const picture = async (id) => {
       const before = (await ink().catch(() => null)) || { count: 0 };
+      // First let what is up now settle: the chrome's frost rev and the Home's are the same, twice 300 ms
+      // apart. Then any newer chrome rev is this picture's (a rebuild still in flight for the picture
+      // before would otherwise pass for it).
+      const chromeRev = () => c.ev("(() => { const p = window.Frost && Frost.payload ? Frost.payload() : null; return p ? p.rev : null; })()").catch(() => null);
+      const guestRev = () => g.ev("(() => { const gr = window.Frost && Frost.ground ? Frost.ground() : null; return gr && gr.ready ? gr.rev : null; })()").catch(() => null);
+      for (let i = 0; i < 40; i++) {
+        const a = await chromeRev(), b = await guestRev();
+        if (a != null && a === b) { await sleep(300); if ((await chromeRev()) === a && (await guestRev()) === a) break; } else await sleep(250);
+      }
+      const rev0 = await chromeRev();
+      const mark = (await line()).length;
       await c.ev("Settings.setBackground({ kind: 'builtin', id: " + JSON.stringify(id) + " }), 1");
       const bg = await c.waitFor("(() => { const s = Backdrop.state(); return s.kind === 'builtin' && s.state === 'ok' && s.source && s.source.id === " + JSON.stringify(id) + " ? 1 : null; })()", 20000).catch((e) => ({ error: e.message }));
       check(!bg.error, id + ': the built-in picture is up', bg.error);
-      const m = await until((x) => x.count > before.count && x.decision && x.decision.scores && x.decision.scores.light != null && x.decision.why.indexOf('picture') >= 0, 15000);
-      await sleep(700);   // the fade (280 ms) has landed
+      // The picture's ground: the chrome's first rev after rev0, and when the Home first held it (timeline).
+      let target = null, arrived = null;
+      for (let i = 0; i < 100 && target == null; i++) { const r = await chromeRev(); if (r != null && r !== rev0) target = r; else await sleep(150); }
+      for (let i = 0; i < 100 && target != null && !arrived; i++) {
+        arrived = (await line()).slice(mark).find((e) => e.at === undefined && e.rev != null && e.rev >= target) || null;
+        if (!arrived) await sleep(150);
+      }
+      check(!!arrived, id + ': the picture\'s ground reached the Home (the chrome\'s new frost rev, then the Home\'s)', { rev0, target, arrived });
+      // Its decision: made after the ground arrived, then none for 700 ms (the 200/280 ms fades have landed).
+      const t0 = Date.now(); let m = null, settled = false;
+      while (Date.now() - t0 < 15000) {
+        m = await ink().catch(() => null);
+        const ok = m && m.count > before.count && m.decision && m.decision.scores && m.decision.scores.light != null && arrived && m.decision.at >= arrived.t;
+        if (ok) { await sleep(700); const m2 = await ink().catch(() => null); if (m2 && m2.count === m.count) { settled = true; break; } }
+        else await sleep(150);
+      }
+      const tl = (await line()).slice(mark);
+      say(id + ': timeline ' + JSON.stringify(tl));
+      const stale = tl.filter((e) => e.at !== undefined && arrived && e.at < arrived.t);
+      if (stale.length) say(id + ': ' + stale.length + ' decision(s) before the picture\'s ground arrived, not the picture\'s: ' + JSON.stringify(stale.map((e) => [e.count, e.side, e.scrim, e.light, e.dark])));
+      check(settled, id + ': the picture\'s decision came after its ground arrived and then held for 700 ms', m && { count: m.count, at: m.decision && m.decision.at, arrived: arrived && arrived.t });
       return m;
     };
     const sideOk = (m) => m && m.decision && (m.decision.side === (m.decision.scores.dark > m.decision.scores.light ? 'dark' : 'light') || /kept/.test(m.decision.reason));
