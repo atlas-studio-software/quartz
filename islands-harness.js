@@ -68,8 +68,14 @@ check(html.indexOf('<script src="islands.js"></script>') > html.indexOf('<script
 const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
 check(app.indexOf("const HOME_ICON = new URL('assets/quartz-logo-light.svg'") >= 0 && /if \(home\) \{[\s\S]{0,200}showTabIconData\(tab, HOME_ICON, token\)/.test(app),
   'the Home tab wears the light Quartz mark');
-check(fs.existsSync(path.join(__dirname, 'assets', 'quartz-logo-light.svg')) && /src="assets\/quartz-logo-light\.svg"/.test(fs.readFileSync(path.join(__dirname, 'newtab.html'), 'utf8')),
-  'the same light mark is the Home logo');
+const newtabHtml = fs.readFileSync(path.join(__dirname, 'newtab.html'), 'utf8');
+// The Home logo is the full-colour mark in both themes (islands.css's light-theme swap matches only the
+// light mark's src, so it never reaches it); the Home tab's icon above stays the one-ink light mark.
+check(fs.existsSync(path.join(__dirname, 'assets', 'quartz-logo.svg')) && /<img class="home-logo" src="assets\/quartz-logo\.svg"/.test(newtabHtml),
+  'the Home logo is the full-colour Quartz mark');
+check(/<img class="home-logo" src="assets\/quartz-logo\.svg"/.test(newtabHtml) && !/quartz-logo-light\.svg/.test(newtabHtml)
+  && app.indexOf("const HOME_ICON = new URL('assets/quartz-logo-light.svg'") >= 0 && fs.existsSync(path.join(__dirname, 'assets', 'quartz-logo-light.svg')),
+  'the Home logo is the colour mark while the Home tab icon is still the light mark');
 const tok = fs.readFileSync(path.join(__dirname, 'tokens.css'), 'utf8');
 check(/--island-float:/.test(tok) && /--island-film-rgb: 10 12 14;/.test(tok), 'the islands\' colours are tokens (tokens.css)');
 check(!/rgba?\((?!var)/.test(css), 'islands.css: no raw colour, every one through a token');
