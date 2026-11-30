@@ -190,6 +190,9 @@ const TESTS = [
   { name: 'media-island', file: 'tests/media-island-test.js' },
   // main.js's media:now waits past the host's own session read (autopause.js refreshWithin) for its answer.
   { name: 'now-budget', file: 'tests/now-budget-test.js' },
+  // The Home clock's ink from the picture (clockink.js decide, pure): one side for the block, the 0.5:1
+  // margin, the scrim's .04 steps and .48 cap with its log line, the Brightness check off.
+  { name: 'clockink', file: 'tests/clockink-test.js' },
   // Markets' charts (stockchart.js): scale, labels in their own gutter, the crosshair, which ranges the data can show.
   { name: 'stockchart', file: 'stockchart-harness.js' },
   // The Home's Markets card sizes, S / M / L: the stored size's validation (absent = M, no migration), a save
