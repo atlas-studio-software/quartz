@@ -130,5 +130,18 @@ check('log.js words the cap line in its own words', () => {
 });
 check("log.js's chrome handler takes kind 'clock-ink'", () => /p\.kind === 'clock-ink'\) log\.clockInk\(/.test(ljs));
 
+// ---- the tests and the pictures ------------------------------------------------------------------------
+check('the suite lists clockink-e2e', () => /\{ name: 'clockink-e2e', file: 'clockink-e2e\.js', e2e: true \}/.test(read('tools/run-suite.js')));
+check("look-shots' clock-ink set: Peaks in cloud, Misty woods, Sand ripples, Dark water, all built-in", () => {
+  const ls = read('tools/look-shots.js');
+  const m = ls.match(/const SETS = \{ 'clock-ink': \[([^\]]*)\] \};/);
+  const ids = m ? m[1].split(',').map((s) => s.trim().replace(/'/g, '')) : [];
+  const cat = JSON.parse(read('assets/backgrounds/catalog.json') || '[]');
+  const list = Array.isArray(cat) ? cat : [];
+  const titles = ids.map((id) => (list.find((x) => x.file === id + '.jpg') || {}).title);
+  return { ok: ids.join() === 'cloud-peaks,misty-woods,sand-ripples,dark-water' && titles.join() === 'Peaks in cloud,Misty woods,Sand ripples,Dark water'
+    && ids.every((id) => fs.existsSync(path.join(ROOT, 'assets', 'backgrounds', id + '.jpg'))) && !/desktop|wallpaper/i.test(m ? m[1] : 'x'), got: { ids, titles } };
+});
+
 console.log('clockink-wire: ' + pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;

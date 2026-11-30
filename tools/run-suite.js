@@ -328,6 +328,9 @@ const TESTS = [
   { name: 'sleep-e2e', file: 'sleep-e2e.js', e2e: true },
   // The Home's Now playing island against an auto-pause host that is not Quartz (a stand-in on the test port).
   { name: 'media-island-e2e', file: 'media-island-e2e.js', e2e: true },
+  // The Home clock's ink over built-in pictures: the side, the painted inks, the scrim clear of the
+  // islands, no decision on a theme flip or during a Dim drag, the Brightness check off.
+  { name: 'clockink-e2e', file: 'clockink-e2e.js', e2e: true },
   { name: 'find-e2e', file: 'find-e2e.js', e2e: true },
   // Links on a local page: file -> file navigates, target=_blank opens a tab, the web is refused
   // with a note on the tab.
