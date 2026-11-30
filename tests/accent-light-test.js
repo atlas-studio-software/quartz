@@ -34,9 +34,10 @@ const all = (st) => Object.fromEntries(st.m);
   check(t.acc === '#083f49' && t.strong === '#05313a' && t.on === '#f4f7f8' && t.soft === 'rgba(8, 63, 73, 0.11)',
     'vendored accent.js: islands light at 189 = #083f49 / #05313a / #f4f7f8, soft .11', t);
   check(LA.baseHue('islands', 'light') === 189 && LA.baseHue('islands', 'dark') === 185, 'vendored accent.js: islands base hues 189 light, 185 dark');
-  // v2.3 (f4356d6, separation) changed look-sync.js only: accent.js is v2.2's (6e7e729), re-vendored at f4356d6
-  const tag = 'VENDORED from ~/look-sync commit f4356d6';
-  check(read('looksync/accent.js').indexOf(tag) >= 0 && read('looksync/accent.browser.js').indexOf(tag) >= 0, 'accent.js and accent.browser.js are vendored from f4356d6');
+  // v2.3 (f4356d6) and v2.4 (105c045, continuous separation) changed look-sync.js only: accent.js is v2.2's
+  // (6e7e729), re-vendored at 105c045
+  const tag = 'VENDORED from ~/look-sync commit 105c045';
+  check(read('looksync/accent.js').indexOf(tag) >= 0 && read('looksync/accent.browser.js').indexOf(tag) >= 0, 'accent.js and accent.browser.js are vendored from 105c045');
 }
 
 /* ---- the chrome: settings.js ---- */

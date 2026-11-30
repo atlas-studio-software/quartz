@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* VENDORED from ~/look-sync commit f4356d6 (fake-writer.js).
+/* VENDORED from ~/look-sync commit 105c045 (fake-writer.js).
    Do not edit this copy: change ~/look-sync, run its tests, then `node looksync/vendor.js <commit>`. */
 'use strict';
 /*
