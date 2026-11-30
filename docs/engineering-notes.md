@@ -1078,10 +1078,17 @@ a blob → app.js pushes both data URLs into the Home (`__applyFrost`, one execu
 decodes both and reads their pixels → 'frostground' → newtab.js waits its 150 ms settle → decides →
 the ink fades. The settle alone is 150 ms; the blur, encode, push and decode were not measured in a
 real window and are estimated from the code at roughly 50-200 ms, so the ink starts some 200-350 ms
-after the picture changes. Not fixed. Also from the code, unmeasured: while the Home is already
-showing a picture, a new one is swapped in without a fade (backdrop.js syncHome sets the new
-background on the shown `.bg-clear-img`; the 280 ms `bg-home-in` plays only when the sharp layer
-first appears), so the ink's 280 ms "picture" fade follows a picture that itself did not fade.
+after the picture changes. Not fixed.
+
+The ink's fade follows the picture's own (`clockink.js` `fadeFor`). While the Home already shows the
+sharp picture, a new one is swapped in without a fade (backdrop.js syncHome sets the new background
+on the shown `.bg-clear-img`), so the ink takes the normal 200 ms (`--dur-slow`). Only when the sharp
+layer first appears with the change, fading in over its 280 ms `bg-home-in`, does the ink take 280 ms.
+The chrome's frost push says whether that layer is up (`sharp`, from `body[data-bg-home]`, re-pushed
+when it comes or goes) and the Home compares it with what it saw at its last decision; not told (an
+older chrome) counts as a swap. The first decision that reads the picture still lands at once. If the
+full-size decode takes longer than the 150 ms settle, the picture's decision lands at 200 ms and the
+layer's appearance comes as a second decision on an unchanged ground; not measured in a real window.
 
 **Apps dock.** In the same capsule, above the web chips, the apps you have pinned are drawn as 56px
 tiles: a 32px icon, the name under it, and a dot at the icon's corner while the app is running. One

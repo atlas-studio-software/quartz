@@ -90,8 +90,29 @@ check('re-decides on the ground, a resize when it ends, the boxes, a layout; nev
 });
 check('a Dim drag decides on its release (held), and the last side is kept for a re-drawn block', () =>
   /if \(g\.held\)/.test(njs) && /localStorage\.setItem\(CLOCK_INK_KEY, d\.side\)/.test(njs) && /clockInkLast = \{ side: s, logKey: '' \}/.test(njs));
-check("a picture's change takes the picture's own fade (280 ms, backdrop.css bg-home-in)", () =>
-  /CLOCK_PICTURE_FADE_MS = 280/.test(njs) && /bg-home-in 280ms/.test(read('backdrop.css')));
+check("the ink's fade comes from ClockInk.fadeFor: 280 ms only with the sharp layer's bg-home-in, else --dur-slow 200 ms", () =>
+  /CLOCK_FADE_MS = \{ sharpIn: 280, normal: 200 \}/.test(njs) && /bg-home-in 280ms/.test(read('backdrop.css'))
+  && /--dur-slow: 200ms/.test(tok) && /--clock-fade: var\(--dur-slow\)/.test(css)
+  && /CK\.fadeFor\(\{ first: first, sharpBefore: clockSharpSeen, sharpNow: sharpNow \}\)/.test(njs)
+  && /clockSharpSeen = sharpNow/.test(njs) && !/CLOCK_PICTURE_FADE_MS|byPicture/.test(njs));
+check('a swap on a sharp layer already showing sets no 280 ms fade (vm: paintClockInk with fade 200 vs 280)', () => {
+  const m = njs.match(/function paintClockInk\(d, boxes, fade\) \{[\s\S]*?\n\}/);
+  if (!m) return { ok: false, got: 'no paintClockInk(d, boxes, fade)' };
+  const run = (fade) => {
+    const props = {}, attrs = {};
+    const mod = { title: '', removeAttribute: (k) => { delete attrs[k]; }, setAttribute: (k, v) => { attrs[k] = v; },
+      style: { setProperty: (k, v) => { props[k] = v; }, removeProperty: (k) => { delete props[k]; } } };
+    vm.runInNewContext(m[0] + '\npaintClockInk({ side: "light", scrim: 0 }, [], fade);',
+      { clockModule: mod, clockScrim: null, clockScrimShown: 0, CLOCK_FADE_MS: { sharpIn: 280, normal: 200 }, fade, setTimeout: () => 0, getComputedStyle: () => ({}) });
+    return props['--clock-fade'];
+  };
+  const swap = run(200), first = run(280), instant = run(0);
+  return { ok: swap === undefined && first === '280ms' && instant === '0s', got: { swap, first, instant } };
+});
+check("the chrome says whether the sharp picture layer is up, and re-pushes when it comes or goes; the Home keeps it", () =>
+  /const sharp = !!\(document\.body && document\.body\.hasAttribute\('data-bg-home'\)\)/.test(ajs) && /held: glassHeld, sharp \}/.test(ajs)
+  && /new MutationObserver\(scheduleLookAlign\)\.observe\(document\.body, \{ attributes: true, attributeFilter: \['data-bg-home'\] \}\)/.test(ajs)
+  && /if \(typeof p\.sharp === 'boolean'\) guestSharp = p\.sharp/.test(fjs) && /sharp: guestSharp/.test(fjs) && /sharp: String\(g\.sharp\)/.test(fjs));
 check('frost.js lends the LIGHT blurred copy under a rect, and announces ground changes', () =>
   /samplesFromPixels\(copies\.light\.lum, geo, rect\)/.test(fjs) && /new CustomEvent\('frostground'/.test(fjs) && /pure\.samplesAt = samplesAt/.test(fjs));
 check("the chrome sends the top shade's place and the Dim drag's state with the frost push", () =>

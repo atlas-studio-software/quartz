@@ -212,5 +212,24 @@ check('bad input never throws', () => {
   return d1.side === 'light' && d2.side === 'light' && d2.scrim === 0;
 });
 
+// ---- the fade (fadeFor) -----------------------------------------------------------------------------------
+check('fade: a picture swapped onto a sharp layer already showing takes the normal 200 ms', () => {
+  const ms = CK.fadeFor({ first: false, sharpBefore: true, sharpNow: true });
+  return { ok: ms === 200 && CK.FADE.normal === 200, got: ms };
+});
+check("fade: the sharp layer's first appearance (off at the last decision, on now) takes its own 280 ms", () => {
+  const ms = CK.fadeFor({ first: false, sharpBefore: false, sharpNow: true });
+  return { ok: ms === 280 && CK.FADE.sharpIn === 280, got: ms };
+});
+check('fade: the first decision that reads the picture lands at once, the sharp layer appearing or not', () => {
+  const a = CK.fadeFor({ first: true, sharpBefore: false, sharpNow: true }), b = CK.fadeFor({ first: true, sharpBefore: null, sharpNow: true });
+  return { ok: a === 0 && b === 0, got: [a, b] };
+});
+check('fade: no sharp layer, the layer going, or not told (an older chrome) = the normal 200 ms', () => {
+  const got = [CK.fadeFor({ sharpBefore: false, sharpNow: false }), CK.fadeFor({ sharpBefore: true, sharpNow: false }),
+    CK.fadeFor({ sharpBefore: null, sharpNow: true }), CK.fadeFor({}), CK.fadeFor(null)];
+  return { ok: got.every((ms) => ms === 200), got };
+});
+
 console.log('clockink: ' + pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;

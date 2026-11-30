@@ -764,8 +764,11 @@ function pushFrostToTab(tab) {
   } : null;
   // check: the brightness check switch (frost.js). shade: where the backdrop's top shade starts in the
   // guest's px and whether it is shown; held: a Dim drag is still previewing (the Home clock's ink is
-  // decided on the release, newtab.js clockInk).
-  const small = { dim: p.dim, check: p.check, washRgb: p.washRgb, box, shade: frostShadeFor(vr), held: glassHeld };
+  // decided on the release, newtab.js clockInk). sharp: the full-size picture layer is up
+  // (backdrop.js homeIn, body[data-bg-home]), so the Home can tell a picture fading in with that
+  // layer (bg-home-in, 280 ms) from one swapped onto it with no fade of its own.
+  const sharp = !!(document.body && document.body.hasAttribute('data-bg-home'));
+  const small = { dim: p.dim, check: p.check, washRgb: p.washRgb, box, shade: frostShadeFor(vr), held: glassHeld, sharp };
   const full = !pushUnchanged(tab, 'frost-rev', String(p.rev));
   const geo = JSON.stringify(small);
   if (!full && pushUnchanged(tab, 'frost-geo', geo)) return;
@@ -813,6 +816,10 @@ function wireLookSyncBackground() {
     scheduleLookAlign();
   });
   document.addEventListener('workspacechange', scheduleLookAlign);
+  // The sharp picture layer coming up or going (backdrop.js homeIn / homeOut): the Home hears it.
+  if (document.body && typeof MutationObserver === 'function') {
+    try { new MutationObserver(scheduleLookAlign).observe(document.body, { attributes: true, attributeFilter: ['data-bg-home'] }); } catch (err) { /* the next push carries it */ }
+  }
   // A tab coming on screen may have been told an align while hidden (or
   // before the window moved): correct it now, not a frame later.
   document.addEventListener('tabchange', () => pushAlignToVisible());

@@ -849,8 +849,9 @@ html.home-measure .home { grid-template-rows: calc(100vh - 24px - 12px); }   /* 
    date always share one side, all at full strength. The lift flips with
    the ink. Below a contrast floor a soft scrim (.clock-scrim, alpha
    --clock-scrim) sits behind the text only. A change fades colour, lift and
-   scrim together over --clock-fade (newtab.js sets the picture's own
-   cross-fade length when a new picture caused it); nothing moves. */
+   scrim together over --clock-fade: 200 ms, or the sharp picture's own
+   280 ms when it fades in with the change (clockink.js fadeFor; newtab.js
+   sets it); nothing moves. */
 .module-clock {
   width: auto;
   padding: 8px 16px 4px;

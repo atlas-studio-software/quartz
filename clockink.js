@@ -36,6 +36,15 @@
        over it (the desktop's top shade) at shadeAlpha.
      ratio(rgbA, rgbB) -> the WCAG contrast ratio of two opaque colours.
      figure(ratios) -> the piece's figure: the worst tenth (RANK).
+     fadeFor({ first, sharpBefore, sharpNow }) -> ms
+       how long the ink's change takes. 0 for the first decision that reads
+       the picture (the block is only appearing). FADE.sharpIn (280, the
+       sharp picture's own fade-in, backdrop.css bg-home-in) when the sharp
+       layer was off at the last decision and is on now: it is fading in
+       with this change. Anything else FADE.normal (200, --dur-slow): a new
+       picture swapped onto a sharp layer already showing has no fade of its
+       own, so the ink takes the normal one. sharpBefore / sharpNow are
+       true, false, or anything else = not known (an older chrome).
    ============================================================ */
 (function (root, factory) {
   var api = factory();
@@ -58,6 +67,8 @@
      sorted lowest first): the worst tenth. For another count, the last
      sample inside its lowest tenth. */
   var RANK_OF_40 = 3;
+  /* The ink's fade: the sharp layer's own fade-in, or the normal one. */
+  var FADE = { sharpIn: 280, normal: 200 };
 
   function lin(v) { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
   function lum(rgb) { return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]); }
@@ -185,6 +196,13 @@
     });
   }
 
+  function fadeFor(input) {
+    var i = input && typeof input === 'object' ? input : {};
+    if (i.first === true) return 0;
+    if (i.sharpBefore === false && i.sharpNow === true) return FADE.sharpIn;
+    return FADE.normal;
+  }
+
   function pieceFloor(pieces, id) {
     for (var i = 0; i < pieces.length; i++) if (pieces[i].id === id) return pieces[i].floor;
     return '?';
@@ -194,7 +212,7 @@
     INK: { light: INK.light.slice(), dark: INK.dark.slice() },
     SCRIM_RGB: { light: SCRIM_RGB.light.slice(), dark: SCRIM_RGB.dark.slice() },
     SCRIM_STEP: SCRIM_STEP, SCRIM_CAP: SCRIM_CAP, FLOOR: { time: FLOOR.time, period: FLOOR.period, date: FLOOR.date },
-    MARGIN: MARGIN, RANK_OF_40: RANK_OF_40,
-    decide: decide, groundOf: groundOf, ratio: ratio, figure: figure,
+    MARGIN: MARGIN, RANK_OF_40: RANK_OF_40, FADE: { sharpIn: FADE.sharpIn, normal: FADE.normal },
+    decide: decide, groundOf: groundOf, ratio: ratio, figure: figure, fadeFor: fadeFor,
   };
 });

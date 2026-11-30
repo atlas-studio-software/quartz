@@ -239,6 +239,7 @@
   var guestDim = null;
   var guestShade = { top: 0, on: false };        // guest: the chrome's top shade (start in page px, shown)
   var guestHeld = false;                         // guest: a Dim drag is still previewing in Settings
+  var guestSharp = null;                         // guest: the chrome's full-size picture layer is up (null = not told)
   var groundSent = '';                           // guest: the last ground announced ('frostground')
   var selector = '.frost';                       // + what a page adds with watch()
   var st = { state: 'waiting', reason: 'no picture yet', panels: 0, films: 0, seps: 0, source: '', mode: chromeMode ? 'chrome' : 'guest' };
@@ -377,6 +378,7 @@
       guestShade = { top: Number(p.shade.top), on: p.shade.on };
     }
     if (typeof p.held === 'boolean') guestHeld = p.held;
+    if (typeof p.sharp === 'boolean') guestSharp = p.sharp;
     // where the chrome's picture sits, in this page's px (null = cover on the page)
     if (p.box !== undefined) setPictureBox(p.box);
     if (p.light === undefined && p.soft === undefined) { queue(); groundMaybeChanged(); return { ok: true, reason: 'the wash only' }; }
@@ -432,7 +434,7 @@
   /** The guest: what lies under a bare piece (the Home clock), as the chrome last told it. */
   function groundNow() {
     return { ready: !chromeMode && !!(copies.light && copies.light.lum && img.w), rev: rev, dim: dimNow(), check: checkOnNow(),
-             shade: { top: guestShade.top, on: guestShade.on }, held: guestHeld, box: pictureBox ? Object.assign({}, pictureBox) : null };
+             shade: { top: guestShade.top, on: guestShade.on }, held: guestHeld, sharp: guestSharp, box: pictureBox ? Object.assign({}, pictureBox) : null };
   }
 
   /* The guest: a 'frostground' event when the ground under bare text changed (a new picture, the Dim, the
@@ -442,7 +444,7 @@
     if (chromeMode) return;
     var g = groundNow();
     var parts = { picture: g.ready ? String(g.rev) : '', dim: g.dim.toFixed(2), check: String(g.check),
-                  box: JSON.stringify(g.box), shade: g.shade.top + '/' + g.shade.on, held: String(g.held) };
+                  box: JSON.stringify(g.box), shade: g.shade.top + '/' + g.shade.on, held: String(g.held), sharp: String(g.sharp) };
     var key = JSON.stringify(parts);
     if (key === groundSent) return;
     var before = groundSent ? JSON.parse(groundSent) : {};

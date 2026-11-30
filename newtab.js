@@ -1017,7 +1017,7 @@ const clockScrim = clockModule ? clockModule.querySelector('.clock-scrim') : nul
 const CLOCK_INK_KEY = 'quartz.home.clockInk';      // the last side, so a re-drawn block starts on it
 const CLOCK_INK_SETTLE_MS = 150;                   // events that come together are one decision
 const CLOCK_INK_RESIZE_MS = 250;                   // a resize decides when it has ended
-const CLOCK_PICTURE_FADE_MS = 280;                 // backdrop.css bg-home-in: the picture's own cross-fade
+const CLOCK_FADE_MS = { sharpIn: 280, normal: 200 }; // clockink.js FADE: bg-home-in, --dur-slow
 const CLOCK_SCRIM_PAD = 16;                        // the scrim: the boxes + 16 px at full alpha,
 const CLOCK_SCRIM_FEATHER = 24;                    // feathered over a further 24 px (newtab.css blur(8px) from its middle)
 const CLOCK_SHADE = { alpha: 0.28, reach: 180 };   // backdrop.css .backdrop::after: 0.28 at its top, 0 at 180 px
@@ -1029,6 +1029,7 @@ let clockInkDecision = null;
 let clockInkCount = 0;
 let clockScrimShown = 0;
 let clockInkGrounded = false;                     // a decision has read the picture under the block
+let clockSharpSeen = null;                        // the chrome's sharp picture layer at the last decision (null = not known)
 try {
   const s = window.localStorage ? window.localStorage.getItem(CLOCK_INK_KEY) : null;
   if (s === 'light' || s === 'dark') clockInkLast = { side: s, logKey: '' };
@@ -1114,18 +1115,25 @@ function decideClockInk() {
   }
   clockInkLast = { side: d.side, logKey: d.logKey };
   const grounded = pieces.some(function (p) { return p.ground.length > 0; });
-  paintClockInk(d, boxes, why.indexOf('picture') >= 0, grounded && !clockInkGrounded);
+  const sharpNow = typeof g.sharp === 'boolean' ? g.sharp : null;
+  const first = grounded && !clockInkGrounded;
+  const fade = typeof CK.fadeFor === 'function' ? CK.fadeFor({ first: first, sharpBefore: clockSharpSeen, sharpNow: sharpNow })
+    : (first ? 0 : CLOCK_FADE_MS.normal);
+  clockInkDecision.fade = fade;
+  clockSharpSeen = sharpNow;
+  paintClockInk(d, boxes, fade);
   if (grounded) clockInkGrounded = true;
 }
 
 /** Colour, lift and scrim in one go; they fade together (newtab.css --clock-fade). */
-function paintClockInk(d, boxes, byPicture, first) {
+function paintClockInk(d, boxes, fade) {
   clockModule.title = '';
   clockModule.removeAttribute('title');
-  // The first decision that reads the picture lands at once (the block is only appearing); a new picture's
-  // change takes the picture's own cross-fade; anything else --dur-slow (newtab.css).
-  if (first) clockModule.style.setProperty('--clock-fade', '0s');
-  else if (byPicture) clockModule.style.setProperty('--clock-fade', CLOCK_PICTURE_FADE_MS + 'ms');
+  // clockink.js fadeFor: the first decision that reads the picture lands at once (the block is only
+  // appearing); a picture fading in with the sharp layer (bg-home-in) takes that layer's 280 ms; anything
+  // else, a picture swapped onto a sharp layer already showing included, --dur-slow (200 ms, newtab.css).
+  if (fade === 0) clockModule.style.setProperty('--clock-fade', '0s');
+  else if (fade === CLOCK_FADE_MS.sharpIn) clockModule.style.setProperty('--clock-fade', CLOCK_FADE_MS.sharpIn + 'ms');
   else clockModule.style.removeProperty('--clock-fade');
   if (clockScrim) placeClockScrim(boxes);
   const a = d.scrim > 0 ? d.scrim : 0;
@@ -1138,7 +1146,7 @@ function paintClockInk(d, boxes, byPicture, first) {
   if (clockScrim && a === 0) {
     const was = clockScrimShown;
     if (!was) clockScrim.hidden = true;
-    else setTimeout(function () { if (clockScrimShown === 0) clockScrim.hidden = true; }, (byPicture ? CLOCK_PICTURE_FADE_MS : 200) + 50);
+    else setTimeout(function () { if (clockScrimShown === 0) clockScrim.hidden = true; }, (fade === CLOCK_FADE_MS.sharpIn ? CLOCK_FADE_MS.sharpIn : CLOCK_FADE_MS.normal) + 50);
   }
   clockScrimShown = a;
 }
