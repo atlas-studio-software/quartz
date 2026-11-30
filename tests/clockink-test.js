@@ -165,10 +165,43 @@ check('Brightness check off: light ink, no scrim, whatever the ground', () => {
 });
 
 // ---- the ground ----------------------------------------------------------------------------------------
-check('groundOf: picture x (1 - Dim), then the top shade over it', () => {
+check('groundOf with no wash colour: picture x (1 - Dim) (black), then the top shade over it', () => {
   const a = CK.groundOf([200, 100, 50], 0.2, 0, null);
   const b = CK.groundOf([200, 100, 50], 0.2, 0.28, [8, 10, 12]);
   return { ok: near(a[0], 160) && near(a[1], 80) && near(a[2], 40) && near(b[0], 160 * 0.72 + 8 * 0.28) && near(b[2], 40 * 0.72 + 12 * 0.28), got: [a, b] };
+});
+// The wash as Quartz paints it (tokens.css --wash-rgb 9 10 11 at the Dim, backdrop.css .bg-wash):
+// source-over of rgb(9 10 11 / Dim) on the picture = picture x (1 - Dim) + rgb(9,10,11) x Dim.
+const WASH = [9, 10, 11];
+for (const d of [0, 0.5, 0.8]) {
+  check('groundOf: a flat picture at Dim ' + d + ' is the painted colour (picture x (1 - Dim) + rgb(9,10,11) x Dim)', () => {
+    const pic = [200, 120, 40];
+    const got = CK.groundOf(pic, d, 0, null, WASH);
+    const want = pic.map((c, i) => c * (1 - d) + WASH[i] * d);
+    return { ok: got.every((v, i) => near(v, want[i])) && (d > 0 || got.join() === pic.join()), got: { got, want } };
+  });
+}
+check('groundOf: the wash goes under the top shade, the shade over it', () => {
+  const got = CK.groundOf([200, 120, 40], 0.5, 0.28, [8, 10, 12], WASH);
+  const washed = [200 * 0.5 + 9 * 0.5, 120 * 0.5 + 10 * 0.5, 40 * 0.5 + 11 * 0.5];
+  const want = washed.map((c, i) => c * 0.72 + [8, 10, 12][i] * 0.28);
+  return { ok: got.every((v, i) => near(v, want[i])), got: { got, want } };
+});
+check('the painted wash changes the side near the margin: grey 144 at Dim .20, last side dark', () => {
+  // Over black the light ink leads by 0.69:1 and the block switches to light; over the painted
+  // rgb(9,10,11) wash it leads by 0.47:1, inside the 0.5:1 margin, so the block stays dark.
+  const pieces = (w) => [{ id: 'time', ground: grey(144).map((s) => CK.groundOf(s, 0.2, 0, null, w)) },
+    { id: 'date', ground: grey(144).map((s) => CK.groundOf(s, 0.2, 0, null, w)) }];
+  const black = CK.decide({ last: { side: 'dark' }, pieces: pieces(null) });
+  const painted = CK.decide({ last: { side: 'dark' }, pieces: pieces(WASH) });
+  return { ok: black.side === 'light' && painted.side === 'dark' && black.scores.light - black.scores.dark >= 0.5 &&
+    painted.scores.light - painted.scores.dark < 0.5 && painted.scores.light > painted.scores.dark, got: { black: black.scores, painted: painted.scores } };
+});
+check('the painted wash changes the first paint: grey 150 at Dim .20 reads dark, not light', () => {
+  const pieces = (w) => [{ id: 'time', ground: grey(150).map((s) => CK.groundOf(s, 0.2, 0, null, w)) },
+    { id: 'date', ground: grey(150).map((s) => CK.groundOf(s, 0.2, 0, null, w)) }];
+  const black = CK.decide({ last: null, pieces: pieces(null) }), painted = CK.decide({ last: null, pieces: pieces(WASH) });
+  return { ok: black.side === 'light' && painted.side === 'dark', got: { black: [black.side, black.scores], painted: [painted.side, painted.scores] } };
 });
 check('a piece with no samples is left out (an empty AM/PM)', () => {
   const d = CK.decide({ pieces: [{ id: 'time', ground: grey(30) }, { id: 'period', ground: [] }, { id: 'date', ground: grey(30) }] });

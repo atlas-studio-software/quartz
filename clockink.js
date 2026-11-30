@@ -29,9 +29,11 @@
        did not land there the same way (logKey), else null: one line per
        change, never one per re-decide.
 
-     groundOf(rgb, dim, shadeAlpha, shadeRgb) -> [r, g, b]
-       one sample of the ground: the picture x (1 - Dim), then the app's
-       own layer over it (the desktop's top shade) at shadeAlpha.
+     groundOf(rgb, dim, shadeAlpha, shadeRgb, washRgb) -> [r, g, b]
+       one sample of the ground as the app paints it: the Dim's wash over
+       the picture, picture x (1 - Dim) + washRgb x Dim (Quartz: its
+       --wash-rgb, 9 10 11; none given = black), then the app's own layer
+       over it (the desktop's top shade) at shadeAlpha.
      ratio(rgbA, rgbB) -> the WCAG contrast ratio of two opaque colours.
      figure(ratios) -> the piece's figure: the worst tenth (RANK).
    ============================================================ */
@@ -84,11 +86,11 @@
     return s[Math.min(s.length - 1, rankOf(s.length))];
   }
 
-  /** One sample of the ground: picture x (1 - Dim), the app's own layer over it. */
-  function groundOf(rgb, dim, shadeAlpha, shadeRgb) {
+  /** One sample of the ground: the Dim's wash over the picture, the app's own layer over that. */
+  function groundOf(rgb, dim, shadeAlpha, shadeRgb, washRgb) {
     var c = clean(rgb) || [0, 0, 0];
     var d = typeof dim === 'number' && isFinite(dim) ? Math.min(1, Math.max(0, dim)) : 0;
-    var g = [c[0] * (1 - d), c[1] * (1 - d), c[2] * (1 - d)];
+    var g = over(c, d, clean(washRgb) || [0, 0, 0]);
     var a = typeof shadeAlpha === 'number' && isFinite(shadeAlpha) ? Math.min(1, Math.max(0, shadeAlpha)) : 0;
     return a > 0 && clean(shadeRgb) ? over(g, a, clean(shadeRgb)) : g;
   }

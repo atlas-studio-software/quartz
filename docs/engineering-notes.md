@@ -1062,6 +1062,27 @@ page, through `window.__applyReadout({tabs, claude, autopause})`, pushed on tab,
 auto-pause changes. "Holding" means something is holding Spotify through the bridge, and that can
 be another source — another desktop app, say — not only this browser.
 
+**Home clock ink.** The clock's time, AM/PM and date take one ink from the picture under them:
+light #EEF6F7 or dark #0F1E21, the same in both themes, and a soft scrim behind the text only where
+the chosen ink still misses its floor (time 3:1, AM/PM and date 4.5:1). `clockink.js` `decide()` is
+the rule, pure and require-free; newtab.js samples and paints. The ground is the light blurred copy
+frost.js already holds, 8 x 5 samples per piece, under the wash as it is painted (picture x (1 - Dim)
++ `--wash-rgb` x Dim) and the top shade; never a screen capture. It decides only when the ground or
+the boxes change (a new picture, the Dim on release, the picture's place, the Brightness check, a
+resize when it ends, a piece landing, the boxes' size), never per frame and never on a theme flip.
+The last side is kept in the page's storage, so a new tab starts on it.
+
+Known gap: the ink lags a new picture. The chain: backdrop.js swaps the picture → frost.js in the
+chrome sees the new URL, decodes it and blurs two 512 px copies, encodes each as a JPEG data URL and
+a blob → app.js pushes both data URLs into the Home (`__applyFrost`, one executeJavaScript) → the Home
+decodes both and reads their pixels → 'frostground' → newtab.js waits its 150 ms settle → decides →
+the ink fades. The settle alone is 150 ms; the blur, encode, push and decode were not measured in a
+real window and are estimated from the code at roughly 50-200 ms, so the ink starts some 200-350 ms
+after the picture changes. Not fixed. Also from the code, unmeasured: while the Home is already
+showing a picture, a new one is swapped in without a fade (backdrop.js syncHome sets the new
+background on the shown `.bg-clear-img`; the 280 ms `bg-home-in` plays only when the sharp layer
+first appears), so the ink's 280 ms "picture" fade follows a picture that itself did not fade.
+
 **Apps dock.** In the same capsule, above the web chips, the apps you have pinned are drawn as 56px
 tiles: a 32px icon, the name under it, and a dot at the icon's corner while the app is running. One
 row is reserved before any of them arrive so the capsule's height never jumps, and the capsule grows

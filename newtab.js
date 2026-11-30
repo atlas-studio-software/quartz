@@ -1057,9 +1057,10 @@ function clockInkBox(el) {
   return right - left >= 1 && bottom - top >= 1 ? { x: left, y: top, w: right - left, h: bottom - top } : null;
 }
 
-function clockShadeRgb() {
-  const v = String(getComputedStyle(document.documentElement).getPropertyValue('--shade-rgb') || '').trim().split(/\s+/).map(Number);
-  return v.length === 3 && v.every(function (n) { return isFinite(n); }) ? v : [8, 10, 12];
+/** An "r g b" token of this page as [r, g, b], or null. */
+function clockRgbVar(name) {
+  const v = String(getComputedStyle(document.documentElement).getPropertyValue(name) || '').trim().split(/\s+/).map(Number);
+  return v.length === 3 && v.every(function (n) { return isFinite(n); }) ? v : null;
 }
 
 function decideClockInk() {
@@ -1076,7 +1077,11 @@ function decideClockInk() {
   const g = F.ground();
   // A Dim drag still previewing: decide on its release (the chrome says when).
   if (g.held) { why.forEach(function (w) { if (clockInkWhy.indexOf(w) < 0) clockInkWhy.push(w); }); return; }
-  const shadeRgb = clockShadeRgb();
+  const shadeRgb = clockRgbVar('--shade-rgb') || [8, 10, 12];
+  // The Dim's colour as Quartz paints it: --wash-rgb (tokens.css, 9 10 11; backdrop.css, the wash
+  // under the chrome, rgb(var(--wash-rgb) / var(--chrome-glass-a))), which the chrome's frost push sets
+  // on this page too (frost.js applyGuest).
+  const washRgb = clockRgbVar('--wash-rgb');
   const pieces = [];
   const els = [['time', clockTime], ['period', clockPeriod], ['date', clockDate]];
   const boxes = [];
@@ -1090,7 +1095,7 @@ function decideClockInk() {
       for (let k = 0; k < got.samples.length; k += 1) {
         const y = got.points[k].y - g.shade.top;
         const a = g.shade.on && y >= 0 ? CLOCK_SHADE.alpha * Math.max(0, 1 - y / CLOCK_SHADE.reach) : 0;
-        ground.push(CK.groundOf(got.samples[k], g.dim, a, shadeRgb));
+        ground.push(CK.groundOf(got.samples[k], g.dim, a, shadeRgb, washRgb));
       }
     }
     pieces.push({ id: els[i][0], floor: CK.FLOOR[els[i][0]], ground: ground });

@@ -79,8 +79,9 @@ check('newtab.js decides through ClockInk.decide with the check, the last side a
   /CK\.decide\(\{ check: g\.check, last: clockInkLast, pieces: pieces \}\)/.test(njs) && /\['time', clockTime\], \['period', clockPeriod\], \['date', clockDate\]/.test(njs));
 check('newtab.js paints data-ink="dark" and --clock-scrim on .module-clock', () =>
   /clockModule\.setAttribute\('data-ink', 'dark'\)/.test(njs) && /clockModule\.style\.setProperty\('--clock-scrim'/.test(njs));
-check('the ground: samples x (1 - Dim) with the top shade (0.28 over 180 px) from Frost, never a capture', () =>
-  /F\.samplesAt\(box\)/.test(njs) && /CK\.groundOf\(got\.samples\[k\], g\.dim, a, shadeRgb\)/.test(njs) && /alpha: 0\.28, reach: 180/.test(njs)
+check('the ground: samples under the painted wash (--wash-rgb x Dim) with the top shade (0.28 over 180 px) from Frost, never a capture', () =>
+  /F\.samplesAt\(box\)/.test(njs) && /CK\.groundOf\(got\.samples\[k\], g\.dim, a, shadeRgb, washRgb\)/.test(njs) && /const washRgb = clockRgbVar\('--wash-rgb'\)/.test(njs)
+  && /--wash-rgb: 9 10 11;/.test(tok) && /background: rgb\(var\(--wash-rgb\) \/ var\(--chrome-glass-a, 0\.2\)\)/.test(read('backdrop.css')) && /alpha: 0\.28, reach: 180/.test(njs)
   && !/capturePage|getDisplayMedia|drawImage\(video/.test(njs));
 check('re-decides on the ground, a resize when it ends, the boxes, a layout; never on the theme, never per frame', () => {
   const block = (njs.match(/function clockInkSoon[\s\S]*?window\.__clockInk = /) || [''])[0];
