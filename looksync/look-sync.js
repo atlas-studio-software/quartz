@@ -1,4 +1,4 @@
-/* VENDORED from ~/look-sync commit f4356d6 (look-sync.js).
+/* VENDORED from ~/look-sync commit 105c045 (look-sync.js).
    Do not edit this copy: change ~/look-sync, run its tests, then `node looksync/vendor.js <commit>`. */
 'use strict';
 /*
@@ -256,8 +256,12 @@ function liftAlpha(samples, dim, theme) {
 // The lift/shade never lets the guard sample (the check's own pick) cross the check's text target. If the lift/shade
 // stops short of the target, the film goes on instead when that separates more (fallback); if the film ends at its cap
 // still short, the lift/shade goes on top of it, keeping the best S (second fallback). FROZEN at 6051417.
+// v2.4 DRAFT (CONTRACT "v2.4: continuous separation"): the two rows no longer switch at one point. The lift/shade row
+// alone (no jump to the film fallback) blends into the film rows across a band past the split and as the check's own
+// film grows, so one grey of picture moves each layer by at most one step of its grid.
 const SEPARATE = Object.freeze({
   target: 1.30, splitDark: 0.039, splitLight: 0.55, step: 0.02, max: 0.16,
+  bandDark: 0.5, bandLight: 0.1, bandCheck: 0.12, bandGain: 0.2,   // v2.4: the blend bands (CONTRACT "v2.4: continuous separation")
   white: Object.freeze([255, 255, 255]), shade: Object.freeze([10, 12, 14])
 });
 const lumRatio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
@@ -296,8 +300,6 @@ function separation(samples, dim, theme) {
   const make = (a, k) => { const LI = relLum(island(P, a, k)); return { alpha: a, sep: k, LI, S: lumRatio(LI, LP) }; };
   const guardOk = (a, k) => { const g = relLum(island(guard, a, k)); return light ? g >= LIFT.light.target : g <= LIFT.target; };
   const a0 = liftAlpha(samples, d, theme);
-  let best = make(a0, 0);                                           // (a) the brightness check alone
-  const consider = r => { if (r.S > best.S) best = r; };            // the highest S; a tie keeps the earlier
   // the lift (dark white) or shade (light) over film a, best or last step, text contrast first
   const layer = (a, keepBest) => {
     let k = 0, r = make(a, 0), top = null;
@@ -309,18 +311,45 @@ function separation(samples, dim, theme) {
     }
     return keepBest ? top : r;
   };
-  if (best.S < T) {
-    const row1 = a0 === 0 && (light ? LP > SEPARATE.splitLight : LP <= SEPARATE.splitDark);
-    if (row1) consider(layer(a0, false));                           // (b) dark white lift / light shade
-    if (!row1 || best.S < T) {                                      // (c) the film goes on past its stop
-      let a = a0, r = make(a, 0);
+  const check = make(a0, 0);                                        // (a) the brightness check alone
+  // ON: the lift/shade row alone, (a) else (b). v2.4: no jump to the film fallback from here.
+  const rowOn = () => (check.S >= T ? check : layer(a0, false));
+  // OFF: v2.3's film rows, (a) then (c), then (d) at the cap; the highest S, a tie keeps the earlier
+  const rowOff = () => {
+    let best = check;
+    const consider = r => { if (r.S > best.S) best = r; };
+    if (best.S < T) {
+      let a = a0, r = make(a, 0);                                   // (c) the film goes on past its stop
       while (r.S < T && a < LIFT.max - 1e-9) { a = Math.min(LIFT.max, r2(a + LIFT.step)); r = make(a, 0); }
       consider(r);
       if (r.S < T && a >= LIFT.max - 1e-9) {                        // (d) at the cap still short: the layer on top
+        // v2.4: the layer on top is scaled by what it gains (bandGain of S = the full layer), so (d) fades in and
+        // out over a grey or two instead of switching up to .16 at once; known limit "6 steps, worst .04 lift"
         const top = layer(a, true);
-        if (top) consider(top);
+        if (top && top.S > r.S) {
+          const g = Math.min(1, (top.S - r.S) / SEPARATE.bandGain);
+          const k = r2(Math.round(top.sep * g / SEPARATE.step) * SEPARATE.step);
+          if (k > 0) best = make(a, k);                             // forced: a scaled-down layer may sit below the full one in S
+        }
       }
     }
+    return best;
+  };
+  // v2.4: w = 0 (L(P) on the row's side of the split, and the check left the island alone) is ON; w = 1 (past the
+  // band, or the check's film a0 >= bandCheck) is OFF; in between each layer is ON blended into OFF by w, on its grid.
+  // The band lies on the film side: dark L(P) from splitDark to splitDark * (1 + bandDark), light from splitLight
+  // down to splitLight - bandLight.
+  const past = light ? (SEPARATE.splitLight - LP) / SEPARATE.bandLight
+    : (LP - SEPARATE.splitDark) / (SEPARATE.splitDark * SEPARATE.bandDark);
+  const w = Math.max(Math.min(1, Math.max(0, past)), Math.min(1, a0 / SEPARATE.bandCheck));
+  let best;
+  if (w <= 0) best = rowOn();
+  else if (w >= 1) best = rowOff();
+  else {
+    const on = rowOn(), off = rowOff();
+    const grid = (v, step, max) => Math.min(max, Math.max(0, r2(Math.round(v / step) * step)));
+    best = make(grid(on.alpha + w * (off.alpha - on.alpha), LIFT.step, LIFT.max),
+      grid(on.sep + w * (off.sep - on.sep), SEPARATE.step, SEPARATE.max));
   }
   const { alpha, sep, LI, S } = best;
   return { alpha, sep, sepRgb, LP, LI, S };

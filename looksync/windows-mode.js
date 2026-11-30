@@ -1,4 +1,4 @@
-/* VENDORED from ~/look-sync commit f4356d6 (windows-mode.js).
+/* VENDORED from ~/look-sync commit 105c045 (windows-mode.js).
    Do not edit this copy: change ~/look-sync, run its tests, then `node looksync/vendor.js <commit>`. */
 'use strict';
 /*
