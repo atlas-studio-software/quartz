@@ -237,6 +237,9 @@
   var pending = false;
   var pictureBox = null;                         // guest: the picture's box, or null = cover on the page
   var guestDim = null;
+  var guestShade = { top: 0, on: false };        // guest: the chrome's top shade (start in page px, shown)
+  var guestHeld = false;                         // guest: a Dim drag is still previewing in Settings
+  var groundSent = '';                           // guest: the last ground announced ('frostground')
   var selector = '.frost';                       // + what a page adds with watch()
   var st = { state: 'waiting', reason: 'no picture yet', panels: 0, films: 0, seps: 0, source: '', mode: chromeMode ? 'chrome' : 'guest' };
 
@@ -369,9 +372,14 @@
       if (p.check) docEl.removeAttribute('data-check-off'); else docEl.setAttribute('data-check-off', '');
     }
     if (typeof p.washRgb === 'string' && /^\d{1,3} \d{1,3} \d{1,3}$/.test(p.washRgb)) docEl.style.setProperty('--wash-rgb', p.washRgb);
+    // the chrome's top shade (backdrop.css .backdrop::after): where it starts in this page's px, shown or not
+    if (p.shade && typeof p.shade === 'object' && isFinite(p.shade.top) && typeof p.shade.on === 'boolean') {
+      guestShade = { top: Number(p.shade.top), on: p.shade.on };
+    }
+    if (typeof p.held === 'boolean') guestHeld = p.held;
     // where the chrome's picture sits, in this page's px (null = cover on the page)
     if (p.box !== undefined) setPictureBox(p.box);
-    if (p.light === undefined && p.soft === undefined) { queue(); return { ok: true, reason: 'the wash only' }; }
+    if (p.light === undefined && p.soft === undefined) { queue(); groundMaybeChanged(); return { ok: true, reason: 'the wash only' }; }
     var bad = ['light', 'soft'].filter(function (k) { return typeof p[k] !== 'string' || p[k].length > MAX_DATA || !DATA_JPEG.test(p[k]); });
     if (bad.length || !(p.iw > 0) || !(p.ih > 0)) {
       says('fallback', 'the chrome sent copies this page cannot use, so the pieces show the plain ground');
@@ -388,7 +396,7 @@
         if (my !== buildSeq) return;
         var made = lumOfImage(im, im.naturalWidth || BITMAP_W, im.naturalHeight || 1);
         setCopy(name, { url: p[name], lum: made.lum });
-        if (--left === 0) { rev = p.rev; st.source = 'the chrome'; says('ok'); queue(); }
+        if (--left === 0) { rev = p.rev; st.source = 'the chrome'; says('ok'); queue(); groundMaybeChanged(); }
       }, function () {
         if (my !== buildSeq) return;
         says('fallback', 'the copies the chrome sent did not decode, so the pieces show the plain ground');
@@ -419,6 +427,40 @@
     }
     var box = pictureBox || { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
     return coverGeometry(box, img.w, img.h);
+  }
+
+  /** The guest: what lies under a bare piece (the Home clock), as the chrome last told it. */
+  function groundNow() {
+    return { ready: !chromeMode && !!(copies.light && copies.light.lum && img.w), rev: rev, dim: dimNow(), check: checkOnNow(),
+             shade: { top: guestShade.top, on: guestShade.on }, held: guestHeld, box: pictureBox ? Object.assign({}, pictureBox) : null };
+  }
+
+  /* The guest: a 'frostground' event when the ground under bare text changed (a new picture, the Dim, the
+     check switch, the picture's place, the top shade) or a Dim drag started or ended; detail.changed names
+     which. Once per push that changed something, never per frame. */
+  function groundMaybeChanged() {
+    if (chromeMode) return;
+    var g = groundNow();
+    var parts = { picture: g.ready ? String(g.rev) : '', dim: g.dim.toFixed(2), check: String(g.check),
+                  box: JSON.stringify(g.box), shade: g.shade.top + '/' + g.shade.on, held: String(g.held) };
+    var key = JSON.stringify(parts);
+    if (key === groundSent) return;
+    var before = groundSent ? JSON.parse(groundSent) : {};
+    groundSent = key;
+    var changed = Object.keys(parts).filter(function (k) { return before[k] !== parts[k]; });
+    try { document.dispatchEvent(new CustomEvent('frostground', { detail: { changed: changed, ground: g } })); } catch (e) { /* old engine */ }
+  }
+
+  /**
+   * The guest: the 8 x 5 samples (liftPoints) of the LIGHT blurred copy under a rect in this page's px,
+   * before the Dim: { samples: [[r, g, b], ...], points: [{ x, y }, ...] } in the same order, or null
+   * while there is no copy.
+   */
+  function samplesAt(rect) {
+    if (chromeMode || !BC || !copies.light || !copies.light.lum || !img.w || !rect) return null;
+    var geo = geometryNow();
+    var s = samplesFromPixels(copies.light.lum, geo, rect);
+    return s ? { samples: s, points: BC.points(rect.x, rect.y, rect.w, rect.h) } : null;
   }
 
   function place() {
@@ -564,6 +606,8 @@
   pure.refresh = refresh;
   pure.payload = payload;
   pure.setPictureBox = setPictureBox;
+  pure.ground = groundNow;
+  pure.samplesAt = samplesAt;
   /** Also line up elements a page makes on the fly (the Home's chips and tiles), by selector. */
   pure.watch = function (sel) {
     if (typeof sel !== 'string' || !sel || selector.split(', ').indexOf(sel) >= 0) return;

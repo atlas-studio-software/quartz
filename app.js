@@ -738,6 +738,18 @@ function pushAlignToVisible() {
  * the picture sits relative to the guest. The copies go only when they
  * changed (their rev); a move, a resize or a new Dim sends the small part.
  */
+/** A Dim drag in Settings is previewing (looksync.js 'lookglass' preview), not yet released. */
+let glassHeld = false;
+const backdropEl = document.querySelector('.backdrop');
+/** The backdrop's top shade (backdrop.css .backdrop::after) as the guest at `vr` sees it. */
+function frostShadeFor(vr) {
+  if (!backdropEl) return { top: 0, on: false };
+  let on = false;
+  try { on = getComputedStyle(backdropEl, '::after').display !== 'none'; } catch (err) { on = false; }
+  const top = Math.round((backdropEl.getBoundingClientRect().top - vr.top) * 10) / 10;
+  return { top, on };
+}
+
 function pushFrostToTab(tab) {
   const F = window.Frost;
   if (!F || typeof F.payload !== 'function') return;
@@ -750,7 +762,10 @@ function pushFrostToTab(tab) {
     left: Math.round((p.picture.left - vr.left) * 10) / 10, top: Math.round((p.picture.top - vr.top) * 10) / 10,
     width: Math.round(p.picture.width * 10) / 10, height: Math.round(p.picture.height * 10) / 10,
   } : null;
-  const small = { dim: p.dim, check: p.check, washRgb: p.washRgb, box };  // check: the brightness check switch (frost.js)
+  // check: the brightness check switch (frost.js). shade: where the backdrop's top shade starts in the
+  // guest's px and whether it is shown; held: a Dim drag is still previewing (the Home clock's ink is
+  // decided on the release, newtab.js clockInk).
+  const small = { dim: p.dim, check: p.check, washRgb: p.washRgb, box, shade: frostShadeFor(vr), held: glassHeld };
   const full = !pushUnchanged(tab, 'frost-rev', String(p.rev));
   const geo = JSON.stringify(small);
   if (!full && pushUnchanged(tab, 'frost-geo', geo)) return;
@@ -789,6 +804,14 @@ function wireLookSyncBackground() {
   // The islands' glass: new copies, or a new Dim / picture place (frost.js, backdrop.js).
   document.addEventListener('frostchange', () => { for (const tab of tabs) pushFrostToTab(tab); });
   document.addEventListener('backdropchange', scheduleLookAlign);
+  // A Dim drag's preview starting or ending: the Home hears `held` change even when the
+  // released Dim equals the last previewed one (no backdropchange then).
+  document.addEventListener('lookglass', (e) => {
+    const held = !!(e && e.detail && e.detail.preview);
+    if (held === glassHeld) return;
+    glassHeld = held;
+    scheduleLookAlign();
+  });
   document.addEventListener('workspacechange', scheduleLookAlign);
   // A tab coming on screen may have been told an align while hidden (or
   // before the window moved): correct it now, not a frame later.
