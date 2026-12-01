@@ -71,7 +71,8 @@ function recorder(cdp) {
 async function quartzPass(pass, launch, check, say) {
   const dir = path.join(OUT, pass);
   fs.mkdirSync(dir, { recursive: true });
-  const q = await launch({ cdp: PORT });
+  // nodrm: the ad blocker on, and no DRM page watcher (drm-main.js, QUARTZ_TEST_NO_DRM_WATCH, test runs only)
+  const q = await launch({ cdp: PORT, env: pass === 'nodrm' ? { QUARTZ_TEST_NO_DRM_WATCH: '1' } : {} });
   const c = q.chrome;
   if (pass === 'off') {
     await c.ev('window.api.adblock.setEnabled(false), 1');

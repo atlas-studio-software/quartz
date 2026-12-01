@@ -363,6 +363,7 @@ function create(o) {
   function start() {
     const s = opts.session && opts.session.defaultSession;
     if (!s) { preloadTrouble = 'the browser session was not ready.'; return; }
+    if (opts.noWatch === true) { preloadTrouble = 'the page watcher is off for this test run.'; return; }
     if (typeof s.registerPreloadScript !== 'function') {
       preloadTrouble = 'this Electron cannot add a page watcher (no session preload support).';
       return;
@@ -429,6 +430,8 @@ function testOverrides(argv, env) {
   return {
     cdmOverride: t && /^(missing|ready)$/.test(e.QUARTZ_TEST_CDM || '') ? e.QUARTZ_TEST_CDM : '',
     vmpOverride: t && /^(signed|development|unsigned|stale)$/.test(e.QUARTZ_TEST_VMP || '') ? e.QUARTZ_TEST_VMP : '',
+    // QUARTZ_TEST_NO_DRM_WATCH=1 (tools/site-sweep.js): no page watcher in this test run, to compare a site with and without it
+    noWatch: t && e.QUARTZ_TEST_NO_DRM_WATCH === '1',
   };
 }
 

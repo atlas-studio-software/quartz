@@ -22,6 +22,9 @@ const PROBE = `(async () => {
     }).slice(0, 12).map((e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className ? '.' + e.className.trim().split(/\\s+/).slice(0, 3).join('.') : '') +
       ' [' + getComputedStyle(e).display + '/' + getComputedStyle(e).visibility + '/' + getComputedStyle(e).opacity + ']'),
     elements: document.getElementsByTagName('*').length,
+    // how three EME functions print: a native one prints its own name; a function wrapped in a Proxy does not
+    native: [() => Navigator.prototype.requestMediaKeySystemAccess, () => window.MediaKeys && MediaKeys.prototype.createSession,
+      () => window.MediaKeySession && MediaKeySession.prototype.update].map((f) => { try { const v = f(); return v ? Function.prototype.toString.call(v) : null; } catch (e) { return 'threw'; } }),
     // Cloudflare Turnstile on the page: its widget frames, and the length of each token it handed back (0 = not solved)
     turnstile: { frames: document.querySelectorAll('iframe[src*="challenges.cloudflare.com"]').length,
       tokens: [...document.querySelectorAll('input[name="cf-turnstile-response"]')].map((i) => i.value.length) },
