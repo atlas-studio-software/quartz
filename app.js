@@ -1073,6 +1073,32 @@ function parseClockInkLine(text) {
     .map((x) => ({ id: x.id, ratio: Math.round(Number(x.ratio) * 100) / 100, floor: Number(x.floor) }));
   return short.length ? { side: msg.side, scrim: scrim, short: short } : null;
 }
+/*
+ * The Home's islands healed a picture box that left part of the page bare
+ * (frost.js healed): one line `newtab:frost-heal {"box":[l,t,w,h],"view":[w,h],"copy":[l,t,r,b]}`,
+ * rate-limited by the page, written to quartz.log by log.js in its own words.
+ * Checked here: numbers only, never text from the page.
+ */
+const FROST_HEAL_PREFIX = 'newtab:frost-heal ';
+function parseFrostHealLine(text) {
+  if (typeof text !== 'string') return null;
+  const line = text.trim();
+  if (line.indexOf(FROST_HEAL_PREFIX) !== 0 || line.length > 512) return null;
+  let msg = null;
+  try { msg = JSON.parse(line.slice(FROST_HEAL_PREFIX.length)); } catch (err) { return null; }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return null;
+  const nums = (a, n) => Array.isArray(a) && a.length === n && a.every((v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e6)
+    ? a.map((v) => Math.round(v * 10) / 10) : null;
+  const box = nums(msg.box, 4), view = nums(msg.view, 2), copy = nums(msg.copy, 4);
+  return box && view && copy ? { box, view, copy } : null;
+}
+function handleFrostHealLine(tab, viewEl, text) {
+  if (!tab || tab.viewEl !== viewEl || !isNewTabUrl(tab.url)) return false;
+  const m = parseFrostHealLine(text);
+  if (!m) return false;
+  logEvent('frost-heal', m);
+  return true;
+}
 function handleClockInkLine(tab, viewEl, text) {
   if (!tab || tab.viewEl !== viewEl || !isNewTabUrl(tab.url)) return false;
   const m = parseClockInkLine(text);
@@ -12429,6 +12455,11 @@ function wireViewEvents(tab) {
   // ...and one line when its clock's scrim is at the cap, `newtab:clock-ink {json}`, for quartz.log.
   viewEl.addEventListener('console-message', (event) => {
     handleClockInkLine(tab, viewEl, event && event.message);
+  });
+
+  // ...and one line when its islands healed a picture box that left the page bare, `newtab:frost-heal {json}`.
+  viewEl.addEventListener('console-message', (event) => {
+    handleFrostHealLine(tab, viewEl, event && event.message);
   });
 
   // ...and to size its Markets card, `newtab:markets {json}`, answered on

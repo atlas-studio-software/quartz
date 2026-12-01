@@ -51,6 +51,8 @@ const UI_ERROR_LINES_PER_RUN = 20;
 // The Home clock's scrim at its cap (log:event kind 'clock-ink'): its pieces, in words.
 const CLOCK_PIECES = { time: 'the time', period: 'AM/PM', date: 'the date' };
 const CLOCK_INK_LINES_PER_RUN = 20;
+// The Home islands healed a picture box that left the page bare (log:event kind 'frost-heal', frost.js healed).
+const FROST_HEAL_LINES_PER_RUN = 20;
 /** How long a guest's 'responsive' waits to see whether it was really a close (log.js watchGuest). */
 const RESPONSIVE_SETTLE_MS = 1000;
 
@@ -317,7 +319,7 @@ function createQuartzLog(opts) {
   const writer = makeRotatingFile(o.fs, o.file, { maxBytes: o.maxBytes, keep: o.keep, now: o.now, clock: o.clock, say: o.say });
   const scrub = makeScrubber(o.home, o.user);
   const startedAt = o.clock();
-  const run = { tabCrashes: 0, windowCrashes: 0, childGone: 0, hangs: 0, failedLoads: 0, slept: 0, woke: 0, warnings: 0, errors: 0, uiErrors: 0, clockInk: 0 };
+  const run = { tabCrashes: 0, windowCrashes: 0, childGone: 0, hangs: 0, failedLoads: 0, slept: 0, woke: 0, warnings: 0, errors: 0, uiErrors: 0, clockInk: 0, frostHeal: 0 };
   let windowFails = new Map(); // words -> count since the last check
   let windowFailLines = 0;
   let windowFailExtra = 0;
@@ -499,6 +501,19 @@ function createQuartzLog(opts) {
         + ids.slice(0, 3).map((x) => `${CLOCK_PIECES[x.id]} (${Number(x.ratio).toFixed(2)}:1, floor ${Number(x.floor)}:1)`).join(', ')
         + (run.clockInk === CLOCK_INK_LINES_PER_RUN ? ' (Further lines like this one this run are not written.)' : ''));
     },
+
+    /** The Home islands' picture box left part of the page bare, so they took the picture covering the page (frost.js). */
+    frostHeal({ box, view, copy }) {
+      const ok = (a, n) => Array.isArray(a) && a.length === n && a.every((v) => Number.isFinite(Number(v)));
+      if (!ok(box, 4) || !ok(view, 2) || !ok(copy, 4)) return false;
+      run.frostHeal++;
+      if (run.frostHeal > FROST_HEAL_LINES_PER_RUN) return false;
+      const n = (v) => String(Math.round(Number(v) * 10) / 10);
+      return line(`Home islands: the picture box the window gave the Home (left ${n(box[0])}, top ${n(box[1])}, ${n(box[2])} x ${n(box[3])}) `
+        + `left part of the ${n(view[0])} x ${n(view[1])} page uncovered (the blurred copy spans ${n(copy[0])},${n(copy[1])} to ${n(copy[2])},${n(copy[3])}), `
+        + 'so the islands show the picture covering the page instead'
+        + (run.frostHeal === FROST_HEAL_LINES_PER_RUN ? ' (Further lines like this one this run are not written.)' : ''));
+    },
   };
 }
 
@@ -540,6 +555,7 @@ function install(deps) {
     else if (p.kind === 'tab-woke') log.tabWoke({ url, sleptMs: Number(p.sleptMs) });
     else if (p.kind === 'ui-error') log.uiError({ where: String(p.where || ''), detail: oneLine(p.detail, 240) });
     else if (p.kind === 'clock-ink') log.clockInk({ side: p.side, scrim: p.scrim, short: p.short });
+    else if (p.kind === 'frost-heal') log.frostHeal({ box: p.box, view: p.view, copy: p.copy });
   });
 
   d.app.on('child-process-gone', (_e, details) => log.childGone(details || {}));

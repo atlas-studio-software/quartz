@@ -164,6 +164,9 @@ const TESTS = [
   // An island's shade (--film, --sep) eases on a change instead of snapping (frost.js setShade, a Web
   // Animation of the registered numbers), and the tab highlight, underline, lift-in, hover and press keep theirs.
   { name: 'shade-fade', file: 'tests/shade-fade-test.js' },
+  // A Home picture box that leaves part of the page bare: the islands take the page's own cover, say why,
+  // and write one rate-limited, numbers-only quartz.log line (frost.js healed, app.js, log.js).
+  { name: 'frost-heal', file: 'tests/frost-heal-test.js' },
   // The accent per theme (look-sync v2.2): light on the islands profile (189 = #083f49), dark as it was.
   { name: 'accent-light', file: 'tests/accent-light-test.js' },
   // The new tab's shortcut chips (app.js slice): a fresh profile does not show the Saved row twice.
@@ -331,6 +334,9 @@ const TESTS = [
   // The Home clock's ink over built-in pictures: the side, the painted inks, the scrim clear of the
   // islands, no decision on a theme flip or during a Dim drag, the Brightness check off.
   { name: 'clockink-e2e', file: 'clockink-e2e.js', e2e: true },
+  // A wrong picture box given to the Home ([0,-100,900,1047] at 1913 x 1047): the islands heal to the page's
+  // own cover (CSS and pixels: no black strip), say why, and quartz.log gets the line; fresh and woken Homes.
+  { name: 'frost-heal-e2e', file: 'frost-heal-e2e.js', e2e: true },
   { name: 'find-e2e', file: 'find-e2e.js', e2e: true },
   // Links on a local page: file -> file navigates, target=_blank opens a tab, the web is refused
   // with a note on the tab.

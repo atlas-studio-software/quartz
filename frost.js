@@ -236,13 +236,14 @@
   var rev = 0;
   var pending = false;
   var pictureBox = null;                         // guest: the picture's box, or null = cover on the page
+  var healLoggedAt = -Infinity, healLogged = {}, healKeys = 0;   // guest: the heal's log lines (healed)
   var guestDim = null;
   var guestShade = { top: 0, on: false };        // guest: the chrome's top shade (start in page px, shown)
   var guestHeld = false;                         // guest: a Dim drag is still previewing in Settings
   var guestSharp = null;                         // guest: the chrome's full-size picture layer is up (null = not told)
   var groundSent = '';                           // guest: the last ground announced ('frostground')
   var selector = '.frost';                       // + what a page adds with watch()
-  var st = { state: 'waiting', reason: 'no picture yet', panels: 0, films: 0, seps: 0, source: '', mode: chromeMode ? 'chrome' : 'guest' };
+  var st = { state: 'waiting', reason: 'no picture yet', panels: 0, films: 0, seps: 0, source: '', mode: chromeMode ? 'chrome' : 'guest', heal: '', heals: 0 };
 
   function urlOfBg(el) {
     if (!el) return '';
@@ -465,9 +466,50 @@
     return s ? { samples: s, points: BC.points(rect.x, rect.y, rect.w, rect.h) } : null;
   }
 
+  /* The guest's heal. The chrome tells the Home where its picture sits (pictureBox). A stale or wrong
+     box (one measured before the Home's view had its size, or not told again after a wake) puts the
+     copy's edge inside the page, and every island past that edge shows only the bare ground: a black
+     strip in dark. The chrome's picture covers the window, so a copy that leaves part of this page's
+     viewport uncovered (by more than HEAL_SLACK px) is wrong: the islands then take the picture covering
+     the page, and the page says so in one newtab:frost-heal line (numbers only) that the chrome writes
+     to quartz.log. A box whose copy covers the page is kept as it is, so a lined-up picture is never
+     dropped. At most one line per distinct box and page size, one per HEAL_LOG_MS, HEAL_KEYS_MAX boxes.
+     Only the islands' placing heals: samplesAt (the Home clock's ink) reads the box as told. */
+  var HEAL_SLACK = 1;
+  var HEAL_LOG_MS = 60 * 1000;
+  var HEAL_KEYS_MAX = 100;
+  var HEAL_REASON = 'the picture box the chrome gave leaves part of this page uncovered, so the panels show the picture covering the page';
+
+  function coversView(geo, vw, vh) {
+    return geo.ox <= HEAL_SLACK && geo.oy <= HEAL_SLACK && geo.ox + geo.cw >= vw - HEAL_SLACK && geo.oy + geo.ch >= vh - HEAL_SLACK;
+  }
+
+  function tenth(v) { return Math.round(v * 10) / 10; }
+
+  /** The guest: geo, or the page's own cover when geo (from the chrome's box) leaves part of the page bare. */
+  function healed(geo) {
+    if (chromeMode || !geo || !pictureBox) { st.heal = ''; return geo; }
+    var vw = window.innerWidth, vh = window.innerHeight;
+    if (!(vw > 0) || !(vh > 0) || coversView(geo, vw, vh)) { st.heal = ''; return geo; }
+    var page = coverGeometry({ left: 0, top: 0, width: vw, height: vh }, img.w, img.h);
+    if (!page) return geo;
+    st.heal = HEAL_REASON;
+    st.heals++;
+    var box = [tenth(pictureBox.left), tenth(pictureBox.top), tenth(pictureBox.width), tenth(pictureBox.height)];
+    var key = box.join(',') + '|' + vw + 'x' + vh;
+    var now = Date.now();
+    if (healLogged[key] || now - healLoggedAt < HEAL_LOG_MS || healKeys >= HEAL_KEYS_MAX) return page;
+    healLogged[key] = true; healKeys++; healLoggedAt = now;
+    try {
+      console.log('newtab:frost-heal ' + JSON.stringify({ box: box, view: [vw, vh],
+        copy: [tenth(geo.ox), tenth(geo.oy), tenth(geo.ox + geo.cw), tenth(geo.oy + geo.ch)] }));
+    } catch (e) { /* the islands are healed either way */ }
+    return page;
+  }
+
   function place() {
     pending = false;
-    var geo = img.w ? geometryNow() : null;
+    var geo = img.w ? healed(geometryNow()) : null;
     if (geo) {
       docEl.style.setProperty('--fw', geo.cw.toFixed(1) + 'px');
       docEl.style.setProperty('--fh', geo.ch.toFixed(1) + 'px');
@@ -620,7 +662,8 @@
   if (CHECK_MISSING) console.warn('[frost] ' + CHECK_MISSING);
   pure.state = function () {
     var check = CHECK_MISSING ? pure.check : checkOnNow() ? 'on' : CHECK_OFF;
-    return { state: st.state, reason: st.reason, panels: st.panels, films: st.films, seps: st.seps, source: st.source, mode: st.mode, check: check };
+    return { state: st.state, reason: st.reason, panels: st.panels, films: st.films, seps: st.seps, source: st.source, mode: st.mode, check: check,
+             heal: st.heal, heals: st.heals };
   };
   return pure;
 });

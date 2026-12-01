@@ -29,7 +29,7 @@ function makeStyle() {
 /**
  * opts: { chrome: true | false, theme: 'dark' | 'light', checkOff: bool, dim: number,
  *         picture(fx, fy) -> [r, g, b], panels: [{ name, id, cls: [...], rect: { left, top, width, height } }],
- *         view: { width, height } }
+ *         view: { width, height }, console: { log, warn, error } (default: silent) }
  */
 function makePage(opts) {
   const view = opts.view || { width: 1024, height: 512 };
@@ -138,7 +138,7 @@ function makePage(opts) {
 
   let blobs = 0;
   const ctx = {
-    console: { log() {}, warn() {}, error() {} },
+    console: opts.console || { log() {}, warn() {}, error() {} },
     Math, JSON, Number, Array, Object, String, isFinite, parseFloat, Promise, Uint8ClampedArray, WeakSet, Error,
     document: doc,
     Image: Img,
