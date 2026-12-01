@@ -3487,6 +3487,12 @@ body.home-unfold { --home-fold: 0; }
 .module-stocks:is([data-size="s"], [data-size="m"]) .stk-rows { margin-top: 0; }
 .module-stocks:is([data-size="s"], [data-size="m"]) .stk-row { height: 28px; }
 .module-stocks:is([data-size="s"], [data-size="m"]) .stk-drop { top: 7px; }   /* (28 - 14) / 2 */
+/* The selected line (is-on) is the one the chart shows; S and M have no
+   chart, so it gets no fill there. Hover and press keep the fills every
+   line has (the base .stk-row.is-on would otherwise paint --ion-soft). */
+.module-stocks:is([data-size="s"], [data-size="m"]) .stk-row.is-on { background: none; }
+.module-stocks:is([data-size="s"], [data-size="m"]) .stk-row.is-on:hover { background: var(--chart-row-hover); }
+.module-stocks:is([data-size="s"], [data-size="m"]) .stk-row.is-on:active { background: var(--island-fill-press); }
 .module-stocks[data-size="m"] .stk-rows > li:nth-child(n + 5) { display: none; }   /* up to 4 lines */
 .module-stocks[data-size="s"] .stk-rows > li:nth-child(n + 2) { display: none; }   /* the first line only */
 

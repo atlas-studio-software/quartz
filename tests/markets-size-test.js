@@ -188,6 +188,19 @@ try {
     const mCut = num(/\.module-stocks\[data-size="m"\] \.stk-rows > li:nth-child\(n \+ (\d+)\) \{ display: none; \}/, 'M hides from the 5th line');
     const sCut = num(/\.module-stocks\[data-size="s"\] \.stk-rows > li:nth-child\(n \+ (\d+)\) \{ display: none; \}/, 'S hides from the 2nd line');
     ok(!/\.module-stocks\[data-size="l"\][^{]*nth-child/.test(css), 'L hides no line (as the card always was)');
+    // The selected line (is-on: the symbol the chart shows) has a fill only where the chart is: L. In S / M the
+    // chart is hidden, so is-on paints nothing there; hover and press keep the same fills as every other line.
+    const fillOf = (sel) => { const m = css.match(new RegExp(esc(sel) + ' \\{ background: ([^;]+);')); return m ? m[1] : null; };
+    const hoverFill = fillOf('.module-stocks .stk-row:hover');
+    const pressFill = fillOf('.module-stocks .stk-row:active');
+    ok(/\.module-stocks \.stk-row\.is-on \{ background: var\(--chart-row-on\); color: var\(--text\); \}/.test(css),
+      'L: the selected line keeps its --chart-row-on fill (unchanged)');
+    ok(fillOf(SM + ' .stk-row.is-on') === 'none', 'S / M: the selected line has no fill (no chart to be selected for)', fillOf(SM + ' .stk-row.is-on'));
+    ok(!!hoverFill && fillOf(SM + ' .stk-row.is-on:hover') === hoverFill, 'S / M: hovering the selected line shows the hover fill every line has', { hoverFill, got: fillOf(SM + ' .stk-row.is-on:hover') });
+    ok(!!pressFill && fillOf(SM + ' .stk-row.is-on:active') === pressFill, 'S / M: pressing it shows the press fill every line has', { pressFill, got: fillOf(SM + ' .stk-row.is-on:active') });
+    const isOnSM = css.indexOf(SM + ' .stk-row.is-on {'), hoverSM = css.indexOf(SM + ' .stk-row.is-on:hover'), pressSM = css.indexOf(SM + ' .stk-row.is-on:active');
+    ok(isOnSM > css.indexOf('.module-stocks .stk-row.is-on {') && isOnSM < hoverSM && hoverSM < pressSM,
+      'S / M: the rules come after the L one, press after hover (so press wins while held)', { isOnSM, hoverSM, pressSM });
     const linesS = sCut - 1, linesM = mCut - 1, linesL = 4;
     ok(linesS === 1 && linesM === 4, 'lines: S 1, M up to 4', { linesS, linesM });
     ok(rowSM === 28 && rowL === 32, 'lines are 28 in S / M, 32 in L', { rowSM, rowL });
