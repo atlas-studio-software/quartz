@@ -5109,6 +5109,7 @@ function renderHome(layout) {
   const firstDraw = !homeDrawn;
   const untouched = firstDraw && HL.isDefault(next);
   if (!same && !untouched) {
+    if (!firstDraw) endHomeRise();   // a piece moved mid-rise lands at once and never rises again
     const focused = document.activeElement;
     placeHomePieces(next);
     // A move takes the keyboard from whatever it moved; give it back, but
@@ -5502,6 +5503,60 @@ function homeSay(text, tone) {
   }
 }
 
+/* --- the first Home's rise ------------------------------------- */
+
+/* LOOK.md section 10: "First load only: pieces rise 10 with opacity, 520,
+   staggered 45. Never replayed when moved." Only the window's first Home
+   wears <html data-rise> (newtab-rise.js, from the chrome's ?rise=1, never
+   with reduced motion), and newtab.css animates the pieces only while it is
+   up. This numbers the shown pieces in page order (--rise-n), keeps each
+   frosted piece's glass lined up with the picture while it moves (frost.js
+   measures the box, as for a dragged piece), and takes the attribute away
+   once the last piece has landed, so nothing stays attached and a piece
+   moved later never rises again. Customize, or a re-laid Home, ends it at
+   once (the pieces land where they are). */
+let homeRiseTimer = 0;
+let homeRiseFrame = 0;
+
+/** A motion token in ms (tokens.css), or the fallback when it cannot be read. */
+function riseMs(name, fallback) {
+  let t = '';
+  try { t = String(getComputedStyle(document.documentElement).getPropertyValue(name) || '').trim(); } catch (err) { t = ''; }
+  const m = /^([0-9.]+)(ms|s)$/.exec(t);
+  return m ? parseFloat(m[1]) * (m[2] === 's' ? 1000 : 1) : fallback;
+}
+
+function startHomeRise() {
+  const docEl = document.documentElement;
+  if (!docEl.hasAttribute('data-rise')) return;
+  // the shown pieces, each counted once (a piece inside another rises with it)
+  const pieces = Array.prototype.filter.call(document.querySelectorAll('.home [data-piece]'), function (el) {
+    return !el.hidden && !(el.parentElement && el.parentElement.closest('[data-piece]'));
+  });
+  pieces.forEach(function (el, i) { el.style.setProperty('--rise-n', String(i)); });
+  const total = riseMs('--m-rise-from', 60) + Math.max(0, pieces.length - 1) * riseMs('--m-rise-step', 45) + riseMs('--m-rise', 520);
+  homeRiseTimer = setTimeout(endHomeRise, total + 50);
+  const follow = function () {
+    homeRiseFrame = 0;
+    if (!docEl.hasAttribute('data-rise')) return;
+    if (window.Frost && typeof window.Frost.refresh === 'function') window.Frost.refresh();
+    homeRiseFrame = requestAnimationFrame(follow);
+  };
+  homeRiseFrame = requestAnimationFrame(follow);
+}
+
+function endHomeRise() {
+  const docEl = document.documentElement;
+  clearTimeout(homeRiseTimer);
+  homeRiseTimer = 0;
+  if (homeRiseFrame) { cancelAnimationFrame(homeRiseFrame); homeRiseFrame = 0; }
+  if (!docEl.hasAttribute('data-rise')) return;
+  docEl.removeAttribute('data-rise');
+  const pieces = document.querySelectorAll('.home [data-piece]');
+  for (let i = 0; i < pieces.length; i += 1) pieces[i].style.removeProperty('--rise-n');
+  frostHome();   // every piece has landed: its glass, and the clock's ground, at rest
+}
+
 /* --- edit mode -------------------------------------------------- */
 
 function setHomeEditing(on) {
@@ -5510,6 +5565,7 @@ function setHomeEditing(on) {
     return;
   }
   on = !!on;
+  if (on) endHomeRise();
   if (on === homeEditing) return;
   homeSendNow();
   homeEditing = on;
@@ -6150,6 +6206,7 @@ function init() {
   /* The layout first: every piece is in its place (and a hidden one has
      stopped its work) before anything below measures or starts a timer. */
   initHome(params);
+  startHomeRise();   // the window's first Home only: its pieces, where they now are, rise in page order
   setChips(params ? parseChipsParam(params.get('chips')) : null);
   /* ?bg= is a first-paint hint only: the kind, painted as the plain --bg
      until the chrome's push brings the picture itself (never a URL here). */

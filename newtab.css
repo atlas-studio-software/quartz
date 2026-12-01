@@ -2819,9 +2819,25 @@ html.home-measure .home { grid-template-rows: calc(100vh - 24px - 12px); }   /* 
 }
 
 /* --- launch motion ------------------------------------------- */
-/* None. Home is simply there: nothing rises, nothing fades in except the
-   picture itself (once, 150ms), so the page costs no frames after its
-   first one. */
+/* The window's first Home only (LOOK.md section 10: "First load only:
+   pieces rise 10 with opacity, 520, staggered 45. Never replayed when
+   moved."). <html data-rise> is up only on that Home (newtab-rise.js, from
+   the chrome's ?rise=1, never with reduced motion) and only until the last
+   piece has landed: newtab.js numbers the pieces in page order (--rise-n)
+   and then takes the attribute away, so no animation stays attached, and a
+   piece moved later, or a Home re-laid by Customize, never rises again.
+   Every other Home is simply there. Opacity and translate only: a carried
+   piece's transform stays its own. */
+html[data-rise] .home [data-piece] {
+  animation: home-rise var(--m-rise) var(--m-ease-look) both;
+  animation-delay: calc(var(--m-rise-from) + var(--rise-n, 0) * var(--m-rise-step));
+}
+/* A piece inside another (the Apps dock inside the System card) rises with it, not twice. */
+html[data-rise] .home [data-piece] [data-piece] { animation: none; }
+@keyframes home-rise { from { opacity: 0; translate: 0 var(--m-rise-y); } }
+@media (prefers-reduced-motion: reduce) {
+  html[data-rise] .home [data-piece] { animation: none; }
+}
 
 /* --- narrow windows ------------------------------------------ */
 /* Below 1024px the two rails no longer fit beside a readable column, so

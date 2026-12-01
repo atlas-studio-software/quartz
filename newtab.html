@@ -14,6 +14,9 @@
 <!-- The shared accent formula (Look Sync); newtab-theme.js reads it. -->
 <script src="looksync/accent.browser.js"></script>
 <script src="newtab-theme.js"></script>
+<!-- The window's first Home rises (?rise=1 from the chrome, once per window):
+     read before the stylesheet, so its pieces never paint at rest first. -->
+<script src="newtab-rise.js"></script>
 <link rel="stylesheet" href="newtab.css">
 </head>
 <body>

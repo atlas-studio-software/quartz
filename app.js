@@ -408,6 +408,39 @@ function newTabUrl() {
   return NEWTAB_URL + '?' + params.toString();
 }
 
+/* SLICE-START: home rise (tests/home-rise-test.js runs this block in a vm).
+   LOOK.md section 10: "First load only: pieces rise 10 with opacity, 520,
+   staggered 45." A Home cannot tell the window's first Home from a later
+   one, so the chrome says so in that one Home's address: the first new-tab
+   guest this window builds (createTab or wakeTab, through buildWebview) gets
+   ?rise=1, and no other guest ever does. Any rise= an address already
+   carries (a saved session, a typed address, a guest handed back) is
+   dropped first, so only this flag can ask for it. The page validates it
+   (newtab-rise.js: the exact rise=1, never with reduced motion) and takes
+   it out of its address. */
+let homeRiseSpent = false;
+
+/** Pure: a Home address without rise=, plus rise=1 when want. Any other address unchanged. */
+function homeRiseUrl(url, newtabUrl, want) {
+  if (typeof url !== 'string' || typeof newtabUrl !== 'string' || url.indexOf(newtabUrl) !== 0) return url;
+  let parsed;
+  try { parsed = new URL(url); } catch (err) { return url; }
+  const had = parsed.searchParams.has('rise');
+  if (!had && !want) return url;
+  parsed.searchParams.delete('rise');
+  if (want) parsed.searchParams.set('rise', '1');
+  return parsed.href;
+}
+
+/** The address a guest is built on: the window's first Home asks to rise, once. */
+function homeRiseSrc(url) {
+  const isHome = typeof url === 'string' && url.indexOf(NEWTAB_URL) === 0;
+  const want = isHome && !homeRiseSpent;
+  if (want) homeRiseSpent = true;
+  return homeRiseUrl(url, NEWTAB_URL, want);
+}
+/* SLICE-END: home rise */
+
 /** Hand the current settings to one open new-tab guest (no-op for anything else). */
 /**
  * The new-tab background (board / aurora / the user's image) is read from
@@ -8415,7 +8448,8 @@ function buildWebview(tab, url) {
   // is a no-op. main.js forces the same flag on in will-attach-webview, so
   // this line is the readable half of a belt-and-braces pair.
   viewEl.setAttribute('allowpopups', '');
-  viewEl.setAttribute('src', url);
+  // The window's first Home is built with ?rise=1, every other one without (homeRiseSrc).
+  viewEl.setAttribute('src', homeRiseSrc(url));
   viewEl.style.width = '100%';
   viewEl.style.height = '100%';
   viewEl.style.display = 'none'; // activateTab() reveals the active one

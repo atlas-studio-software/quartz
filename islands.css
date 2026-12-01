@@ -371,8 +371,9 @@ html[data-theme="light"] #win-max:active { background: var(--caption-press); col
    This replaces chrome.css's whole-layer 6 px drop for the new look. It is a
    TRANSITION off body.booted (app.js adds it once, a frame after the strip is
    up), not an animation, so a row shown again (fullscreen, a moved node)
-   never replays it. The Home's own cards do not rise: a new-tab guest cannot
-   tell the launch's first Home from a later one. */
+   never replays it. The Home's own pieces rise on the window's first Home
+   only: the chrome tells that one guest so (app.js homeRiseSrc, ?rise=1;
+   newtab-rise.js and newtab.css "launch motion"). */
 body:not(.booted) .chrome-layer { opacity: 1; transform: none; }
 body:not(.booted) #titlebar,
 body:not(.booted) .navrow { opacity: 0; translate: 0 10px; }

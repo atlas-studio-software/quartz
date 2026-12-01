@@ -207,6 +207,10 @@ const TESTS = [
   // The Home's Markets card sizes, S / M / L: the stored size's validation (absent = M, no migration), a save
   // then a fresh load, app.js's `newtab:markets` line, and the heights and lines per size read off newtab.css.
   { name: 'markets-size', file: 'tests/markets-size-test.js' },
+  // The window's first Home rises (LOOK.md section 10): app.js gives ?rise=1 to the first new-tab guest a window
+  // builds and to no other, the page validates it (newtab-rise.js, never with reduced motion), and the pieces rise
+  // on the --m-rise tokens only while <html data-rise> is up.
+  { name: 'home-rise', file: 'tests/home-rise-test.js' },
   // Markets' data (stocks.js): Finnhub only, no request to any yahoo host; a free key's refused history is
   // asked once per key, said once, and the chart area says "No price history on Finnhub's free plan." Every REST
   // call is no-store with the key in X-Finnhub-Token (never token= in the URL); the finnhub.io cache clean-up runs once.
