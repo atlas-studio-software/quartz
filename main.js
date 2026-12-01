@@ -527,6 +527,11 @@ const drm = drmModule.create({
   extraSites: DRM_TEST && process.env.QUARTZ_DRM_TEST_SITE
     ? [{ id: 'test', name: 'Test Stream', exact: [String(process.env.QUARTZ_DRM_TEST_SITE).toLowerCase()] }]
     : [],
+  // TEST ONLY (QUARTZ_DRM_TEST_WATCH=<host>): one local host the DRM page watcher runs on with no bar by
+  // address, like ESPN in drm-sites.js WATCH_ONLY. A live Quartz ignores it.
+  extraWatch: DRM_TEST && process.env.QUARTZ_DRM_TEST_WATCH
+    ? [{ id: 'testwatch', name: 'Test Watch', exact: [String(process.env.QUARTZ_DRM_TEST_WATCH).toLowerCase()] }]
+    : [],
   // TEST ONLY: report the CDM missing or installed (QUARTZ_TEST_CDM=missing|ready) or the streaming
   // signature in a given state (QUARTZ_TEST_VMP=signed|development|unsigned|stale),
   // so the routing e2e can take both roads on one build. A live Quartz ignores both.

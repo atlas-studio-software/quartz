@@ -31,9 +31,9 @@
  * refusals are probes from pages that then play plain video. The chrome puts
  * the two together per tab.
  *
- * Costs nothing on a page that never touches EME: one wrapped function and
- * one capture listener. Skips non-web frames (Quartz's own pages, about:,
- * data:) entirely.
+ * Runs only on the streaming sites drm-sites.js watchesUrl() lists (see
+ * watchedHere below); on every other page it asks main once and does nothing.
+ * Skips non-web frames (Quartz's own pages, about:, data:) entirely.
  */
 const { ipcRenderer, contextBridge } = require('electron');
 
@@ -43,7 +43,17 @@ function isWebFrame() {
   try { return location.protocol === 'http:' || location.protocol === 'https:'; } catch (err) { return false; }
 }
 
-if (isWebFrame()) {
+/*
+ * Only on the streaming sites drm-sites.js watchesUrl() lists: main answers for this frame
+ * (its own address and its top frame's), before any page script runs. Every other page keeps
+ * the browser's own EME functions and gets no listener. A guest preload is sandboxed and can't
+ * load drm-sites.js itself, hence the one synchronous question per web frame.
+ */
+function watchedHere() {
+  try { return ipcRenderer.sendSync('drm:watch-here', String(location.href).slice(0, 2048)) === true; } catch (err) { return false; }
+}
+
+if (isWebFrame() && watchedHere()) {
   const told = new Set();
   const tell = (payload) => {
     const key = payload.kind + ':' + (payload.keySystem || payload.outcome || '') + ':' + (payload.granted ? 1 : 0);

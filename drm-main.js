@@ -37,6 +37,7 @@ const LAUNCH_TIMEOUT_MS = 5000;
  * @param {Function} o.send          (channel, payload) to the chrome
  * @param {string} [o.edgeStub]      TEST ONLY: append URLs here instead of launching Edge
  * @param {Array}  [o.extraSites]    TEST ONLY: more rows for siteForUrl()
+ * @param {Array}  [o.extraWatch]    TEST ONLY: more watch-only rows for watchesUrl() (no bar by address)
  * @param {Object} [o.env]           process.env (tests pass their own)
  * @param {Function} [o.spawn]       child_process.spawn (tests pass their own)
  * @param {Function} [o.exists]      fs.existsSync (tests pass their own)
@@ -55,7 +56,8 @@ function create(o) {
   const spawn = opts.spawn || cp.spawn;
   const exists = opts.exists || ((p) => { try { return fs.existsSync(p); } catch (err) { return false; } });
   const extraSites = Array.isArray(opts.extraSites) ? opts.extraSites : [];
-  let prefs = null;          // { alwaysEdge: string[] }
+  const extraWatch = Array.isArray(opts.extraWatch) ? opts.extraWatch : [];
+  let prefs = null;         // { alwaysEdge: string[] }
   let preloadId = '';
   let preloadTrouble = '';   // why the preload could not be added, '' when it was
   let hookTrouble = '';      // a page said the EME hook could not be installed
@@ -339,7 +341,7 @@ function create(o) {
     load();
     const wv = widevine();
     const where = edge();
-    let detection = 'Pages that need DRM are spotted by address and by what their video does.';
+    let detection = 'Pages that need DRM are spotted by address and, on the known streaming sites only, by what their video does.';
     if (preloadTrouble) detection = 'Only the big streaming sites are spotted, by address: ' + preloadTrouble;
     else if (hookTrouble) detection = 'Only the big streaming sites are spotted, by address: the page watcher could not start (' + hookTrouble + ').';
     return {
@@ -364,6 +366,8 @@ function create(o) {
     const s = opts.session && opts.session.defaultSession;
     if (!s) { preloadTrouble = 'the browser session was not ready.'; return; }
     if (opts.noWatch === true) { preloadTrouble = 'the page watcher is off for this test run.'; return; }
+    // The preload asks main synchronously (drm:watch-here) and would wait forever with no one to answer.
+    if (!opts.ipcMain) { preloadTrouble = 'the page watcher has no way to ask which sites to watch.'; return; }
     if (typeof s.registerPreloadScript !== 'function') {
       preloadTrouble = 'this Electron cannot add a page watcher (no session preload support).';
       return;
@@ -376,7 +380,30 @@ function create(o) {
   }
 
   const ipc = opts.ipcMain;
+  /*
+   * Asked synchronously by drm-preload.js in each web frame, before its page script runs:
+   * may the watcher wrap EME here? Yes only on the sites DrmSites.watchesUrl() lists, judged
+   * by the frame's own address (as the preload and main see it) and its top frame's. Always
+   * answers (a sync question left unanswered would hang the page).
+   */
+  function watchHere(event, href) {
+    try {
+      if (!event || !event.sender || opts.isChromeSender(event)) return false;
+      const urls = [typeof href === 'string' ? href.slice(0, 2048) : ''];
+      const f = event.senderFrame;
+      try { if (f && typeof f.url === 'string') urls.push(f.url); } catch (err) { /* frame gone */ }
+      try { if (f && f.top && typeof f.top.url === 'string') urls.push(f.top.url); } catch (err) { /* frame gone */ }
+      return DrmSites.watchesUrl(urls, extraSites, extraWatch);
+    } catch (err) {
+      return false;
+    }
+  }
+
   if (ipc) {
+    ipc.on('drm:watch-here', (event, href) => {
+      let yes = false;
+      try { yes = watchHere(event, href); } finally { if (event) event.returnValue = yes === true; }
+    });
     // From any frame of any guest: what the page did. Checked, then passed on
     // with the guest's webContents id, which is how the chrome finds the tab.
     ipc.on('drm:eme', (event, payload) => {
@@ -416,7 +443,7 @@ function create(o) {
     });
   }
 
-  return { start, state, openInEdge, setAlways, edge, widevine, route, vmp, whenCdmReady, _preloadId: () => preloadId };
+  return { start, state, openInEdge, setAlways, edge, widevine, route, vmp, whenCdmReady, _preloadId: () => preloadId, _watchHere: watchHere };
 }
 
 /*

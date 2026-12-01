@@ -17,7 +17,9 @@
  *      players cannot work here, and saying so on arrival saves the hunt for
  *      a sign-in or a play button that leads nowhere.
  *
- *   2. BY BEHAVIOUR, for any other site. drm-preload.js reports what the page
+ *   2. BY BEHAVIOUR, on the sites watchesUrl() lists (the services above, and
+ *      WATCH_ONLY): every other page keeps its EME functions untouched, so it
+ *      gets no behaviour bar. drm-preload.js reports what the page
  *      itself did: asked for a protected key system and was refused, and
  *      handed a <video> media that is actually encrypted. emeVerdict() wants
  *      BOTH. A refusal on its own is not evidence -- YouTube, Twitch, ad and
@@ -53,6 +55,14 @@
     { id: 'spotify', name: 'Spotify', exact: ['open.spotify.com'] },
     { id: 'youtubetv', name: 'YouTube TV', exact: ['tv.youtube.com'] },
     { id: 'crunchyroll', name: 'Crunchyroll', hosts: ['crunchyroll.com'] }
+  ];
+
+  /*
+   * Sites whose video player needs DRM but whose other pages are plain, so they get no bar by
+   * address: only the page watcher (see watchesUrl). ESPN's player opens in Lumen's layer.
+   */
+  var WATCH_ONLY = [
+    { id: 'espn', name: 'ESPN', hosts: ['espn.com', 'espnplus.com'] }
   ];
 
   /** amazon.com, amazon.co.uk, amazon.de, amazon.com.au ... with or without www. */
@@ -122,6 +132,40 @@
       }
     }
     return null;
+  }
+
+  /**
+   * THE ONE PLACE that decides where drm-preload.js may wrap a page's EME functions
+   * (navigator.requestMediaKeySystemAccess, MediaKeys.createSession, MediaKeySession.update):
+   * the streaming services in SITES, plus WATCH_ONLY. Every other page keeps the browser's own
+   * functions, untouched. A wrapped function prints without its name, which a page can see, so
+   * the watcher stays off where its only use would be the behaviour bar on an unknown site.
+   * True when any of `urls` (a frame's own address, its top frame's) is on the list.
+   * @param {string|string[]} urls
+   * @param {Array} [extra] test-only rows, as for siteForUrl
+   * @param {Array} [extraWatch] test-only watch-only rows, same shape
+   */
+  function watchesUrl(urls, extra, extraWatch) {
+    var list = Array.isArray(urls) ? urls : [urls];
+    var only = Array.isArray(extraWatch) && extraWatch.length ? WATCH_ONLY.concat(extraWatch) : WATCH_ONLY;
+    for (var i = 0; i < list.length && i < 4; i++) {
+      if (siteForUrl(list[i], extra)) return true;
+      if (matchRows(list[i], only)) return true;
+    }
+    return false;
+  }
+
+  function matchRows(url, rows) {
+    var u = parseWebUrl(url);
+    if (!u) return false;
+    var full = String(u.hostname).toLowerCase().replace(/\.$/, '');
+    var host = bareHost(full);
+    for (var i = 0; i < rows.length; i++) {
+      var s = rows[i], j;
+      for (j = 0; s.hosts && j < s.hosts.length; j++) if (hostMatches(host, s.hosts[j])) return true;
+      for (j = 0; s.exact && j < s.exact.length; j++) if (host === s.exact[j] || full === s.exact[j]) return true;
+    }
+    return false;
   }
 
   function isProtectedKeySystem(ks) {
@@ -217,7 +261,9 @@
 
   var API = {
     SITES: SITES,
+    WATCH_ONLY: WATCH_ONLY,
     siteForUrl: siteForUrl,
+    watchesUrl: watchesUrl,
     isProtectedKeySystem: isProtectedKeySystem,
     keySystemFamily: keySystemFamily,
     ruleKeyFor: ruleKeyFor,

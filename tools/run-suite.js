@@ -169,6 +169,8 @@ const TESTS = [
   { name: 'frost-heal', file: 'tests/frost-heal-test.js' },
   // The client hints on the wire equal navigator.userAgentData's brands (clienthints.js): only Electron is taken out.
   { name: 'clienthints', file: 'tests/clienthints-test.js' },
+  // the DRM page watcher wraps EME only on the known streaming sites (drm-sites.js watchesUrl); every other page keeps its own
+  { name: 'drm-watch-scope', file: 'tests/drm-watch-scope-test.js' },
   // The accent per theme (look-sync v2.2): light on the islands profile (189 = #083f49), dark as it was.
   { name: 'accent-light', file: 'tests/accent-light-test.js' },
   // The new tab's shortcut chips (app.js slice): a fresh profile does not show the Saved row twice.

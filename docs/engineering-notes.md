@@ -858,10 +858,19 @@ msedge.exe), **Always use Edge for Prime Video** (a rule in `<userData>/drm.json
 to that site are stopped and sent to Edge, never on a session restore; Settings → Protected video
 lists the rules with remove buttons) and a close button. It goes up for the known streaming sites by
 address (Prime Video incl. amazon.<tld>/gp/video, Netflix, Disney+, HBO Max, Hulu, Apple TV, Apple
-Music, Peacock, Paramount+, Spotify, YouTube TV, Crunchyroll), and for any other page only when the
+Music, Peacock, Paramount+, Spotify, YouTube TV, Crunchyroll), and on a watched site only when the
 page asked for a protected key system, was refused, AND its video got encrypted media: a refusal
 alone is a probe that YouTube, Twitch and ad scripts make, and never shows a bar. The page watcher is
-a session preload that wraps requestMediaKeySystemAccess in a pass-through Proxy in the main world.
+a session preload that wraps requestMediaKeySystemAccess (and MediaKeys.createSession,
+MediaKeySession.update) in pass-through Proxies in the main world. Since 2026-12-01 it runs ONLY on
+the sites `drm-sites.js` `watchesUrl()` lists (the services above plus `WATCH_ONLY`: ESPN, whose
+player opens in Lumen), judged by the frame's own address and its top frame's; the preload asks main
+once per web frame with a synchronous `drm:watch-here` (a guest preload is sandboxed and can't load
+the list itself). Every other page keeps the browser's own EME functions: a wrapped function prints
+as `function () { [native code] }`, without its name, which a site's bot check can read. The cost:
+an unknown streaming site gets no behaviour bar any more. Settings → Protected video says the scope.
+Tests: `tests/drm-watch-scope-test.js`; the e2e uses 127.0.0.2 (`QUARTZ_DRM_TEST_WATCH`) as a
+watched site with no bar by address.
 A failed Edge launch says why with Try again. The bar takes itself away when the build has Widevine
 (castlabs ECS, see the [Widevine and DRM](../README.md#widevine-and-drm) section of the README). Tests: `node drm-harness.js`, `node drm-e2e.js [--live]`.
 

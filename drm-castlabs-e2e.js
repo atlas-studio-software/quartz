@@ -126,7 +126,9 @@ async function guest(urlRe) {
     const port = await listen(server, 0);
     watcher = startWatcher((l) => console.log('[e2e] ' + l));
     await watcher.ready;
-    const env = Object.assign({}, process.env, { QUARTZ_EDGE_STUB: STUB, QUARTZ_DRM_TEST_SITE: 'localhost' });
+    // QUARTZ_DRM_TEST_WATCH: the play and licence pages on 127.0.0.1 are a watched site (no bar by address),
+    // as a real service's player is (drm-sites.js watchesUrl); an ordinary site is not watched at all.
+    const env = Object.assign({}, process.env, { QUARTZ_EDGE_STUB: STUB, QUARTZ_DRM_TEST_SITE: 'localhost', QUARTZ_DRM_TEST_WATCH: '127.0.0.1' });
     const tLaunch = Date.now();
     child = spawn(ELECTRON, ['.', '--remote-debugging-port=' + CDP_PORT, '--test-profile', '--profile-name=' + PROFILE, ...OFFSCREEN_ARGS], { cwd: APP, stdio: 'ignore', env });
     watcher.watch(child.pid);

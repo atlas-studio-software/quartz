@@ -171,6 +171,9 @@ run('watch-player-e2e', async ({ check, launch, say, profileDir }) => {
     QUARTZ_PLAYER_AUTH_HOSTS: '127.0.0.1:' + srv.auth.port,
     QUARTZ_TEST_NO_WINDOW_FULLSCREEN: '1',
     QUARTZ_TEST_VMP: 'signed',
+    // The local service fronts stand in for the real services' hosts, which the DRM page watcher runs on
+    // (drm-sites.js watchesUrl): watch them the same way, or the licence-refusal check has nothing to hear.
+    QUARTZ_DRM_TEST_WATCH: '127.0.0.1',
     // (No QUARTZ_TEST_CDM=ready here: the licence-refusal check needs the real castlabs CDM in the profile.)
   }, extra || {});
   const LOG = path.join(profileDir, 'quartz.log');

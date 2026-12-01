@@ -11,8 +11,9 @@ require('./tools/lowcpu-optional.js');   // first: one capped browser at a time 
 //    which QUARTZ_DRM_TEST_SITE makes a known streaming site ("Test Stream").
 // 2. Quartz: --test-profile --profile-name=drme2e<pid> --offscreen --show-inactive --measure-visible.
 //    testwatch.js fails the run if the window ever touches the screen. Not launched under 2.5 GB free.
-// 3. Checks: no bar on plain / probe / clearkey; the hook is invisible to the page; the bar on
-//    needs.html and on the known site; Open in Edge (stub gets the URL, bar says it opened); Always use
+// 3. Checks: on 127.0.0.1 (an ordinary site) the EME functions are the browser's own, with their names, and
+//    needs.html gets no bar; on 127.0.0.2 (watched with no bar by address, QUARTZ_DRM_TEST_WATCH) the hook
+//    is on and looks native, no bar on plain / probe / clearkey, the bar on needs.html; the bar on the known site; Open in Edge (stub gets the URL, bar says it opened); Always use
 //    Edge (rule stored, bar says sent); a later navigation to the site is stopped and sent; Turn off;
 //    a failed launch says why and offers Try again; Close hides it; Settings lists the rule.
 //    --live also loads real youtube.com / twitch.tv / vimeo.com pages and requires NO bar on them.
@@ -107,14 +108,18 @@ const PAGES = {
   '/watch.html': `<!doctype html><title>Test Stream</title><p>A streaming site (by address).</p>`,
   '/watch2.html': `<!doctype html><title>Test Stream 2</title><p>Another page of it.</p>`,
 };
-const server = http.createServer((req, res) => {
+const pages = (req, res) => {
   const p = String(req.url || '').split('?')[0];
   const body = PAGES[p];
   if (!body) { res.writeHead(404); res.end('no'); return; }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(body);
-});
-const listen = (srv, port) => new Promise((r, j) => { srv.once('error', j); srv.listen(port, '127.0.0.1', () => r(srv.address().port)); });
+};
+const server = http.createServer(pages);
+// The same pages on 127.0.0.2, which QUARTZ_DRM_TEST_WATCH makes a watched site with no bar by address
+// (like ESPN in drm-sites.js WATCH_ONLY): the behaviour cases run there. 127.0.0.1 is an ordinary site.
+const server2 = http.createServer(pages);
+const listen = (srv, port, host) => new Promise((r, j) => { srv.once('error', j); srv.listen(port, host || '127.0.0.1', () => r(srv.address().port)); });
 
 /* ---- CDP ----------------------------------------------------------------------------------- */
 class Cdp {
@@ -170,11 +175,12 @@ async function guest(urlRe) {
     const port = await listen(server, 0);
     const B = 'http://127.0.0.1:' + port;
     const K = 'http://localhost:' + port; // the "known streaming site"
+    const W = 'http://127.0.0.2:' + (await listen(server2, 0, '127.0.0.2')); // watched, no bar by address
     fs.mkdirSync(SHOTS, { recursive: true });
     try { fs.unlinkSync(STUB); } catch (e) { /* none */ }
     watcher = startWatcher((l) => console.log('[e2e] ' + l));
     await watcher.ready;
-    const env = Object.assign({}, process.env, { QUARTZ_EDGE_STUB: STUB, QUARTZ_DRM_TEST_SITE: 'localhost', QUARTZ_TEST_CDM: 'missing' });
+    const env = Object.assign({}, process.env, { QUARTZ_EDGE_STUB: STUB, QUARTZ_DRM_TEST_SITE: 'localhost', QUARTZ_DRM_TEST_WATCH: '127.0.0.2', QUARTZ_TEST_CDM: 'missing' });
     child = spawn(ELECTRON, ['.', '--remote-debugging-port=' + CDP_PORT, '--test-profile', '--profile-name=' + PROFILE, ...OFFSCREEN_ARGS], { cwd: APP, stdio: 'ignore', env });
     watcher.watch(child.pid);
     console.log('[e2e] quartz pid ' + child.pid + ', pages :' + port);
@@ -188,7 +194,7 @@ async function guest(urlRe) {
     const st0 = await chrome.ev('window.Drm.state()');
     check(st0.widevine && st0.widevine.available === false, 'no Widevine (stock, or castlabs with QUARTZ_TEST_CDM=missing): reported missing', st0.widevine);
     check(st0.edge && st0.edge.how === 'stub', 'test profile: Edge launch is the stub', st0.edge);
-    check(/by address and by what their video does/.test(st0.detection), 'detection: both ways on', st0.detection);
+    check(/by address and, on the known streaming sites only, by what their video does/.test(st0.detection), 'detection: both ways on, behaviour on the known sites only', st0.detection);
 
     // Opens a tab in front and parks it on window.__t[name].
     const open = (name, url) => chrome.ev(`(() => { window.__t = window.__t || {}; const t = createTab(${JSON.stringify(url)}); window.__t[${JSON.stringify(name)}] = t; activateTab(t.id); return t.id; })()`);
@@ -207,14 +213,25 @@ async function guest(urlRe) {
     await gPlain.waitFor('document.readyState === "complete"');
     await sleep(800);
     check((await info('plain')).bar === null, 'plain page: no bar');
-    const nativeLook = await gPlain.ev('Function.prototype.toString.call(navigator.requestMediaKeySystemAccess)');
-    check(/\[native code\]/.test(nativeLook), 'the EME hook still prints as native code to the page', nativeLook);
-    check(await gPlain.ev('navigator.requestMediaKeySystemAccess.name') === 'requestMediaKeySystemAccess', 'the hooked function keeps its name');
+    // Not a streaming site: the browser's own EME functions, untouched (a wrapped one prints without its name).
+    const ownLook = await gPlain.ev('[Function.prototype.toString.call(navigator.requestMediaKeySystemAccess), Function.prototype.toString.call(MediaKeys.prototype.createSession), Function.prototype.toString.call(MediaKeySession.prototype.update)]');
+    check(JSON.stringify(ownLook) === JSON.stringify(['function requestMediaKeySystemAccess() { [native code] }', 'function createSession() { [native code] }', 'function update() { [native code] }']),
+      'not a streaming site: the EME functions are the browser’s own (native, with their names)', ownLook);
     check(await gPlain.ev('typeof window.__quartzDrm === "undefined" && !Object.keys(window).some((k) => /drm/i.test(k))'), 'nothing of the watcher is visible in the page');
     gPlain.close();
 
+    // ---- 1b. a watched site (no bar by address): the hook is there, and still looks native --------------
+    await open('wplain', W + '/plain.html');
+    const gW = await guest(/127\.0\.0\.2:\d+\/plain\.html/);
+    await gW.waitFor('document.readyState === "complete"');
+    const wLook = await gW.ev('Function.prototype.toString.call(navigator.requestMediaKeySystemAccess)');
+    check(/\[native code\]/.test(wLook) && wLook !== 'function requestMediaKeySystemAccess() { [native code] }', 'watched site: the EME hook is on and prints as native code', wLook);
+    check(await gW.ev('navigator.requestMediaKeySystemAccess.name') === 'requestMediaKeySystemAccess', 'watched site: the hooked function keeps its name');
+    gW.close();
+    await chrome.ev('closeTab(window.__t.wplain.id), 1');
+
     // ---- 2. a probe (refused Widevine, no encrypted media): no bar --------------------------------
-    await open('probe', B + '/probe.html');
+    await open('probe', W + '/probe.html');
     const gProbe = await guest(/probe\.html/);
     const probe = await gProbe.waitFor('window.__probe !== "pending" && window.__probe');
     check(probe === 'refused:NotSupportedError', 'probe: the page still gets the refusal it would get anyway', probe);
@@ -225,7 +242,7 @@ async function guest(urlRe) {
     check((await info('probe')).bar === null, 'probe only (YouTube/Twitch style): NO bar');
 
     // ---- 3. Clear Key (works in Electron): no bar, nothing recorded -----------------------------------
-    await open('ck', B + '/clearkey.html');
+    await open('ck', W + '/clearkey.html');
     const gCk = await guest(/clearkey\.html/);
     const ck = await gCk.waitFor('window.__ck !== "pending" && window.__ck');
     check(ck === 'granted', 'clearkey: granted as before', ck);
@@ -234,9 +251,21 @@ async function guest(urlRe) {
     const cki = await info('ck');
     check(cki.bar === null && cki.seen.denied.length === 0, 'clearkey: no bar, nothing reported', cki);
 
-    // ---- 4. refused Widevine + encrypted media: the bar ----------------------------------------------
-    await open('needs', B + '/needs.html');
-    const gNeeds = await guest(/needs\.html/);
+    // ---- 4a. the same page on an ordinary site: not watched, so no bar and nothing recorded ------------------
+    await open('needsB', B + '/needs.html');
+    const gNB = await guest(/127\.0\.0\.1:\d+\/needs\.html/);
+    await gNB.waitFor('window.__needs && window.__needs.ms && window.__needs');
+    await sleep(1200);
+    const nbPage = await gNB.ev('window.__needs');
+    gNB.close();
+    const nbi = await info('needsB');
+    check(!!nbPage.encrypted && nbi.bar === null && nbi.seen.denied.length === 0 && nbi.seen.encrypted === false,
+      'ordinary site: encrypted media played into an unwatched page, no bar, nothing recorded', { page: nbPage, seen: nbi.seen, bar: nbi.bar });
+    await chrome.ev('closeTab(window.__t.needsB.id), 1');
+
+    // ---- 4. refused Widevine + encrypted media on a watched site: the bar ------------------------------------
+    await open('needs', W + '/needs.html');
+    const gNeeds = await guest(/127\.0\.0\.2:\d+\/needs\.html/);
     const needsPage = await gNeeds.waitFor('window.__needs && window.__needs.ms && window.__needs');
     await sleep(600);
     const needsPage2 = await gNeeds.ev('window.__needs');
@@ -261,7 +290,7 @@ async function guest(urlRe) {
     check(await click('needs', 'Open in Edge') === 'ok', 'needs: Open in Edge clicked');
     const opened = await waitInfo('needs', 'i && i.bar && i.bar.mode === "opened"');
     check(opened.bar.text === 'Opened in Microsoft Edge.', 'needs: the bar says it opened', opened.bar.text);
-    check(stubLines()[0] === B + '/needs.html', 'needs: Edge got exactly this URL (stub)', stubLines());
+    check(stubLines()[0] === W + '/needs.html', 'needs: Edge got exactly this URL (stub)', stubLines());
 
     // ---- 5. a known streaming site, by address ------------------------------------------------------
     await open('known', K + '/watch.html');
@@ -359,6 +388,7 @@ async function guest(urlRe) {
     try { fs.unlinkSync(STUB); } catch (e) { /* none */ }
     try { fs.unlinkSync(STUB + '.fail'); } catch (e) { /* none */ }
     server.close();
+    server2.close();
     console.log(`drm-e2e: ${pass} passed, ${fail} failed`);
     process.exit(fail ? 1 : 0);
   }
