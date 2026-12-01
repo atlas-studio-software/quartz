@@ -44,7 +44,14 @@ run('frost-heal-e2e', async ({ check, launch, say, profileDir }) => {
     // The copies from the FULL picture (frost.js pictureNow: .bg-clear-img once the Home's sharp layer is up), not the first
     // ones from the small .bg-photo bitmap: that one is rendered at the window's first size, which Windows clamps to a small
     // runner's screen before the exact size lands, so its aspect (and the wrong copy's edge below) would vary run to run.
-    const ready = await c.waitFor("(() => { const p = window.Frost && Frost.payload ? Frost.payload() : null; return p && p.iw > 0 && Frost.state().source === 'full picture' ? [p.iw, p.ih] : null; })()", 20000).catch(() => null);
+    // And from THIS picture: the launch's own picture (the runner's desktop) also lands on the sharp layer, so 'full picture'
+    // alone could still be its copies while the built-in one is being blurred (seen once: 1638 x 1023, then 2560 x 1707).
+    // Wait until the copies are the built-in picture's own size, read by decoding its file here.
+    const bgSize = await c.ev("(async () => { const s = Backdrop.state(); const u = s && s.source && s.source.url; if (!u) return null; const im = new Image(); im.src = u; await im.decode(); return [im.naturalWidth, im.naturalHeight]; })()").catch(() => null);
+    say('the built-in picture is ' + JSON.stringify(bgSize));
+    check(Array.isArray(bgSize) && bgSize[0] > 0, 'the built-in picture decodes in the chrome', bgSize);
+    const ready = await c.waitFor("(() => { const p = window.Frost && Frost.payload ? Frost.payload() : null; return p && p.iw > 0 && Frost.state().source === 'full picture' && " +
+      JSON.stringify(bgSize || [0, 0]) + ".join() === [p.iw, p.ih].join() ? [p.iw, p.ih] : null; })()", 20000).catch(() => null);
     check(Array.isArray(ready), 'the chrome has blurred copies of the full picture', ready);
     const [iw, ih] = Array.isArray(ready) ? ready : [0, 0];
 
