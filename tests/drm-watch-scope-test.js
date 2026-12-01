@@ -22,7 +22,8 @@ const vm = require('vm');
 const ROOT = path.join(__dirname, '..');
 const S = require(path.join(ROOT, 'drm-sites.js'));
 const DrmMain = require(path.join(ROOT, 'drm-main.js'));
-const PRELOAD = fs.readFileSync(path.join(ROOT, 'drm-preload.js'), 'utf8');
+// LF only: a Windows checkout may have CRLF line ends, and the matcher check below reads lines.
+const PRELOAD = fs.readFileSync(path.join(ROOT, 'drm-preload.js'), 'utf8').replace(/\r\n/g, '\n');
 
 let pass = 0, fail = 0;
 function eq(name, got, want) {
@@ -171,7 +172,7 @@ const ALL_WRAPPED = { request: false, createSession: false, update: false };
   eq('watchesUrl: not http(s) no', [S.watchesUrl('file:///C:/x.html'), S.watchesUrl('about:blank'), S.watchesUrl(''), S.watchesUrl(null)], [false, false, false, false]);
   eq('watchesUrl: test rows only when passed', [S.watchesUrl('http://127.0.0.2:5/'), S.watchesUrl('http://127.0.0.2:5/', [], [{ id: 't', exact: ['127.0.0.2'] }])], [false, true]);
   eq('watchesUrl agrees with the address list (siteForUrl) on every service host', S.SITES.every((s) => (s.hosts || []).concat(s.exact || []).every((h) => S.watchesUrl('https://' + h + '/x') === !!S.siteForUrl('https://' + h + '/x'))), true);
-  const fnLines = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const fnLines = (text) => text.replace(/\r\n/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean);
   const m = /\nfunction watchesByRules\(rules, urls\) \{\n[\s\S]*?\n\}\n/.exec(PRELOAD);
   eq('drm-preload.js carries drm-sites.js watchesByRules line for line',
     m && typeof S.watchesByRules === 'function' ? JSON.stringify(fnLines(m[0])) === JSON.stringify(fnLines(S.watchesByRules.toString())) : false, true);

@@ -77,7 +77,7 @@ const PAGES = {
   '/plain.html': `<!doctype html><title>plain</title><p>Nothing to play here.</p>`,
   // A frame that tells its parent how its own EME function prints, and a page that holds one from ?f=<url>.
   '/frame.html': `<!doctype html><title>frame</title><script>parent.postMessage({ look: Function.prototype.toString.call(navigator.requestMediaKeySystemAccess) }, '*');</script>`,
-  '/outer.html': `<!doctype html><title>outer</title><script>window.__frameLook = null;
+  '/outer.html': `<!doctype html><title>outer</title><body><script>window.__frameLook = null;
     addEventListener('message', (e) => { if (e.data && typeof e.data.look === 'string') window.__frameLook = e.data.look; });
     const f = document.createElement('iframe'); f.src = new URLSearchParams(location.search).get('f'); document.body.appendChild(f);</script>`,
   '/plain2.html': `<!doctype html><title>plain2</title><p>Nothing here either.</p>`,
