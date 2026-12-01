@@ -337,6 +337,9 @@ const TESTS = [
   // A wrong picture box given to the Home ([0,-100,900,1047] at 1913 x 1047): the islands heal to the page's
   // own cover (CSS and pixels: no black strip), say why, and quartz.log gets the line; fresh and woken Homes.
   { name: 'frost-heal-e2e', file: 'frost-heal-e2e.js', e2e: true },
+  // The Home islands over a Desktop picture lined up to the monitor: inside a bigger monitor, past the monitor's
+  // edge (no copy where the chrome shows bare ground, no heal), and lined with a wrong box (it heals, lined up).
+  { name: 'frost-monitor-e2e', file: 'frost-monitor-e2e.js', e2e: true },
   { name: 'find-e2e', file: 'find-e2e.js', e2e: true },
   // Links on a local page: file -> file navigates, target=_blank opens a tab, the web is refused
   // with a note on the tab.

@@ -5,14 +5,18 @@
 // off-screen test window's own, so the lined picture sits where the case says:
 //   A. inside a bigger monitor (2560 x 1440), the window's content at 100,80: the picture covers the window;
 //   B. the window spans past the monitor's right and bottom edges (monitor 1920 x 1080, content at 400,200):
-//      the chrome itself shows bare ground right of x 1520 and below y 880 (window px).
+//      the chrome itself shows bare ground right of x 1520 and below y 880 (window px);
+//   C. A's place, but the chrome's Frost.payload is wrapped so the box the Home gets is WRONG ([0,-100,900,1047]
+//      in the Home's px, the reproduced strip, now lined): the islands must still heal (Frost.state() says why,
+//      no black strip), and their healed copy must line up with the chrome's lined picture (the control).
 // For each case two window captures at the same screen points: the islands as painted, and the chrome alone
 // (the islands hidden for one frame). Per island: it must lay no copy where the chrome shows bare ground
 // (the copy's rect against the monitor's, CSS: an island over bare ground paints the brightness check's film
 // and separation layers, which the pixels cannot tell from a copy), and must show the picture where the
 // chrome shows it (pixels, a 24 x 8 grid, points within 16 px of the monitor's edge left out; both sides'
 // bare shares are logged). One control island inside the picture: both sides show the picture and its copy
-// lines up with the chrome's lined box (CSS). Frost.state() is logged.
+// lines up with the chrome's lined box (CSS: the box the chrome's own, unwrapped Frost.payload gives).
+// A and B must not heal; C must. Frost.state() is logged.
 //   node frost-monitor-e2e.js [--out=suite-out]     -> "frost-monitor-e2e: N passed, M failed"
 'use strict';
 const fs = require('fs');
@@ -30,9 +34,11 @@ const STILL_SRC = path.join(APP, 'assets', 'backgrounds', 'snow-peak.jpg');
 const BARE_LUM = 24;          // the dark ground (with the wash and a film over it) stays below this
 const MISMATCH = 0.1;         // at most this share of an island's points may disagree with the chrome
 const EDGE = 16;              // points this close to the monitor's edge are left out (the blur's soft edge)
+const WRONG = { left: 0, top: -100, width: 900, height: 1047 };   // the reproduced strip's box, in the Home's px
 const CASES = [
   { name: 'a-inside-monitor', place: { display: { x: 0, y: 0, width: 2560, height: 1440 }, content: { x: 100, y: 80, width: W, height: H } } },
   { name: 'b-past-monitor-edge', place: { display: { x: 0, y: 0, width: 1920, height: 1080 }, content: { x: 400, y: 200, width: W, height: H } } },
+  { name: 'c-inside-monitor-wrong-box', wrong: WRONG, place: { display: { x: 0, y: 0, width: 2560, height: 1440 }, content: { x: 100, y: 80, width: W, height: H } } },
 ];
 
 function makeLookDir(dir) {
@@ -82,6 +88,16 @@ run('frost-monitor-e2e', async ({ check, launch, say }) => {
 
     for (const kase of CASES) {
       const P = kase.place, label = kase.name;
+      // C: every picture box the chrome gives the Home on screen is WRONG, in that Home's own px; A and B: the chrome's own
+      const B = kase.wrong;
+      const wrapped = await c.ev("(() => { if (!window.Frost || typeof Frost.payload !== 'function') return 'no Frost.payload';" +
+        ' if (!window.__monTestPayload) window.__monTestPayload = Frost.payload;' +
+        (B ? ' Frost.payload = function () { const p = window.__monTestPayload.apply(this, arguments); if (!p) return p;' +
+          ' const t = getActiveTab(); const vr = t && t.viewEl ? t.viewEl.getBoundingClientRect() : { left: 0, top: 0 };' +
+          ' return Object.assign({}, p, { picture: { left: vr.left + ' + B.left + ', top: vr.top + ' + B.top + ', width: ' + B.width + ', height: ' + B.height + ' } }); };'
+          : ' Frost.payload = window.__monTestPayload;') +
+        " return 'ok'; })()");
+      check(wrapped === 'ok', label + (B ? ': the chrome gives the Home the wrong box' : ': the chrome gives the Home its own box'), wrapped);
       // the window's place, as the chrome hears it from Look Sync
       const told = await c.ev('(() => { const P = ' + JSON.stringify(P) + '; if (!window.LookSync) return "no LookSync"; try { LookSync.place = () => P; } catch (e) { return "LookSync.place is read-only"; }' +
         " document.dispatchEvent(new CustomEvent('lookplace', { detail: P })); return 'ok'; })()");
@@ -92,21 +108,25 @@ run('frost-monitor-e2e', async ({ check, launch, say }) => {
       check(lined === 1, label + ': the chrome lines the picture up with the monitor', lined);
       await sleep(1500);   // the move ends (MOVE_END_MS), the push lands, place() runs, the shade fades settle
 
-      const box = await c.ev("(() => { const p = Frost.payload(); const vr = getActiveTab().viewEl.getBoundingClientRect(); return p && p.picture ? { box: [p.picture.left - vr.left, p.picture.top - vr.top, p.picture.width, p.picture.height].map((v) => Math.round(v * 10) / 10), vr: [vr.left, vr.top, vr.width, vr.height], iw: p.iw, ih: p.ih } : null; })()");
-      say(label + ': monitor in window px ' + JSON.stringify(mon) + ', the chrome\'s picture box for the Home ' + JSON.stringify(box));
+      // box = what the Home is given (wrapped in C); real = the chrome's own lined box, from the unwrapped payload
+      const box = await c.ev("(() => { const vr = getActiveTab().viewEl.getBoundingClientRect(); const rel = (p) => p && p.picture ? [p.picture.left - vr.left, p.picture.top - vr.top, p.picture.width, p.picture.height].map((v) => Math.round(v * 10) / 10) : null;" +
+        ' const p = Frost.payload(), q = (window.__monTestPayload || Frost.payload)(); return p && p.picture && q && q.picture ? { box: rel(p), real: rel(q), vr: [vr.left, vr.top, vr.width, vr.height], iw: q.iw, ih: q.ih } : null; })()');
+      say(label + ': monitor in window px ' + JSON.stringify(mon) + ', the picture box given to the Home and the chrome\'s own ' + JSON.stringify(box));
       const g = await guestOf();
       if (!g || !box) { check(false, label + ': the Home guest is on screen and the chrome has a picture box', { guest: !!g, box }); continue; }
       const got = await g.waitFor('(() => { const gr = Frost.ground(); return gr && gr.ready && gr.box && Math.abs(gr.box.left - (' + box.box[0] + ')) < 1 && Math.abs(gr.box.top - (' + box.box[1] + ')) < 1 && Math.abs(gr.box.width - ' + box.box[2] + ') < 1 ? [gr.box.left, gr.box.top, gr.box.width, gr.box.height] : null; })()', 15000).catch((e) => e.message);
-      check(Array.isArray(got), label + ': the Home holds the chrome\'s lined box', got);
+      check(Array.isArray(got), label + (B ? ': the Home holds the wrong box (the wrap took)' : ': the Home holds the chrome\'s lined box'), got);
       await sleep(600);
       const vr = box.vr;
-      const isl = await g.ev('(() => { const geo = Frost.coverGeometry({ left: ' + box.box[0] + ', top: ' + box.box[1] + ', width: ' + box.box[2] + ', height: ' + box.box[3] + ' }, ' + box.iw + ', ' + box.ih + '); const out = [];' +
+      const isl = await g.ev('(() => { const geo = Frost.coverGeometry({ left: ' + box.real[0] + ', top: ' + box.real[1] + ', width: ' + box.real[2] + ', height: ' + box.real[3] + ' }, ' + box.iw + ', ' + box.ih + '); const out = [];' +
         " for (const f of document.querySelectorAll('.frost')) { if (!f.offsetWidth && !f.offsetHeight) continue; const r = f.getBoundingClientRect();" +
         " out.push({ name: f.id || String(f.className).split(' ').slice(0, 2).join('.'), clock: f.classList.contains('module-clock'), l: r.left, t: r.top, r: r.right, b: r.bottom," +
         " fx: parseFloat(f.style.getPropertyValue('--fx')), fy: parseFloat(f.style.getPropertyValue('--fy')), fw: parseFloat(getComputedStyle(f).getPropertyValue('--fw')), fh: parseFloat(getComputedStyle(f).getPropertyValue('--fh'))," +
         " wantFx: geo ? geo.ox - r.left : NaN, wantFy: geo ? geo.oy - r.top : NaN }); } return out; })()");
       const st = await g.ev('Frost.state()');
       say(label + ': state ' + JSON.stringify(st));
+      if (B) check(!!st && typeof st.heal === 'string' && /uncovered/.test(st.heal), label + ': the islands heal the wrong box (Frost.state() says why)', st && st.heal);
+      else check(!!st && !st.heal, label + ': no heal: the chrome\'s own lined box is kept', st && st.heal);
 
       // two captures at the same screen points: the islands as painted, then the chrome alone
       let imgI = null, imgC = null;
@@ -148,7 +168,7 @@ run('frost-monitor-e2e', async ({ check, launch, say }) => {
       for (const m of rows) say(label + ': ' + m.x.name + ' [' + [m.x.l, m.x.t, m.x.r, m.x.b].map(Math.round) + '] ' + fmt(m));
 
       // the case can show what it is about
-      if (kase.name.startsWith('a-')) check(rows.length > 0 && rows.every((m) => m.chromeBare <= 0.1), label + ': the chrome shows the picture behind every island (the window lies inside the monitor)', rows.map((m) => m.x.name + ' ' + m.chromeBare.toFixed(2)));
+      if (mon.l <= 0 && mon.t <= 0 && mon.r >= W && mon.b >= H) check(rows.length > 0 && rows.every((m) => m.chromeBare <= 0.1), label + ': the chrome shows the picture behind every island (the window lies inside the monitor)', rows.map((m) => m.x.name + ' ' + m.chromeBare.toFixed(2)));
       else check(rows.some((m) => m.chromeBare >= 0.5), label + ': the chrome shows bare ground behind some island (past the monitor\'s edge)', rows.map((m) => m.x.name + ' ' + m.chromeBare.toFixed(2)));
 
       // Where the chrome shows bare ground (outside the monitor) an island must not lay its copy. Measured on the
