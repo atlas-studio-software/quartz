@@ -1,0 +1,157 @@
+// tools/site-sweep.js - does each real website load in Quartz? A NETWORK sweep, never part of the suite: it opens
+// public sites on the internet, so it runs only on a CI runner (cloudtest), never on the user's machine.
+// Three passes over SITES, each with a fresh throwaway test profile:
+//   on      - a Quartz test instance (--test-profile), the ad blocker as shipped (on);
+//   off     - the same, the ad blocker switched off (api.adblock.setEnabled(false));
+//   control - stock Electron of the same version, a plain off-screen BrowserWindow with Chrome's User-Agent
+//             (tools/site-sweep-control.js), nothing of Quartz loaded: what the framework alone does.
+// Per site and pass: the main document's status, the final URL and title, console errors and exceptions, failed
+// requests (with Chromium's reason), what the page says about the browser (navigator.userAgent, userAgentData
+// brands and full versions, webdriver, window.chrome, service workers, PublicKeyCredential), the first words on
+// the page, and a PNG of the page. Everything goes to <out>/site-sweep/<pass>/ (results.json + <site>.png).
+//   node tools/site-sweep.js [--out=suite-out] [--passes=on,off,control] [--only=chatgpt.com,...] [--wait=15000]
+// Ends with "site-sweep: N passed, M failed": a pass/site counts as passed when its page loaded (status < 400)
+// and shows no error or challenge words; the per-site lines say why not. A bot check aimed at the runner's IP
+// shows as a challenge in all three passes, the control included.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+const { run, Cdp, sleep, APP } = require('../tests/e2e-kit');
+
+const argv = process.argv.slice(2);
+const opt = (k, d) => { const a = argv.find((x) => x.startsWith('--' + k + '=')); return a ? a.slice(k.length + 3) : d; };
+const OUT = path.join(path.resolve(opt('out', path.join(APP, 'suite-out'))), 'site-sweep');
+const WAIT = Number(opt('wait', '15000'));
+const PASSES = opt('passes', 'on,off,control').split(',');
+const PORT = 9685;
+const SITES = [
+  'https://chatgpt.com/', 'https://claude.ai/', 'https://gemini.google.com/', 'https://www.google.com/',
+  'https://www.youtube.com/', 'https://x.com/', 'https://www.reddit.com/', 'https://github.com/',
+  'https://discord.com/app', 'https://open.spotify.com/', 'https://www.netflix.com/', 'https://www.amazon.com/',
+  'https://outlook.live.com/', 'https://docs.google.com/', 'https://www.bing.com/', 'https://www.twitch.tv/',
+  'https://www.instagram.com/', 'https://www.linkedin.com/', 'https://nowsecure.nl/', 'https://webauthn.io/',
+];
+const only = opt('only', '');
+const LIST = only ? SITES.filter((u) => only.split(',').some((h) => u.includes(h))) : SITES;
+const ELECTRON = path.join(APP, 'node_modules', 'electron', 'dist', 'electron.exe');
+
+const { PROBE, verdict, siteName } = require('./site-sweep-shared');
+
+/** Record one guest page's events on a CDP connection: console errors, exceptions, failed requests, the main response. */
+function recorder(cdp) {
+  const r = { errors: [], failed: [], status: null, mainUrl: null, requests: 0 };
+  const docIds = new Set();
+  cdp.ws.on('message', (raw) => {
+    let m; try { m = JSON.parse(String(raw)); } catch (e) { return; }
+    if (!m.method) return;
+    const p = m.params || {};
+    if (m.method === 'Runtime.consoleAPICalled' && (p.type === 'error' || p.type === 'assert')) {
+      r.errors.push('console: ' + (p.args || []).map((a) => a.value !== undefined ? String(a.value) : (a.description || a.type)).join(' ').slice(0, 300));
+    } else if (m.method === 'Runtime.exceptionThrown') {
+      const d = p.exceptionDetails || {};
+      r.errors.push('exception: ' + String((d.exception && d.exception.description) || d.text).slice(0, 300));
+    } else if (m.method === 'Log.entryAdded' && p.entry && p.entry.level === 'error') {
+      r.errors.push('log ' + p.entry.source + ': ' + String(p.entry.text).slice(0, 300) + (p.entry.url ? ' <' + String(p.entry.url).slice(0, 160) + '>' : ''));
+    } else if (m.method === 'Network.requestWillBeSent') {
+      r.requests++;
+      if (p.type === 'Document' && (!p.frameId || p.loaderId === p.requestId)) docIds.add(p.requestId);
+    } else if (m.method === 'Network.responseReceived' && p.type === 'Document' && docIds.has(p.requestId)) {
+      r.status = p.response.status; r.mainUrl = p.response.url;
+    } else if (m.method === 'Network.loadingFailed') {
+      r.failed.push((p.type || '?') + ' ' + (p.blockedReason ? 'blocked:' + p.blockedReason : p.corsErrorStatus ? 'cors:' + p.corsErrorStatus.corsError : p.errorText) + (p.canceled ? ' (canceled)' : ''));
+    }
+  });
+  return r;
+}
+
+
+async function quartzPass(pass, launch, check, say) {
+  const dir = path.join(OUT, pass);
+  fs.mkdirSync(dir, { recursive: true });
+  const q = await launch({ cdp: PORT });
+  const c = q.chrome;
+  if (pass === 'off') {
+    await c.ev('window.api.adblock.setEnabled(false), 1');
+    await sleep(1500);
+  }
+  const ab = await c.ev('window.api.adblock.state()').catch((e) => ({ error: e.message }));
+  say(pass + ': ad blocker ' + JSON.stringify(ab));
+  check(pass === 'off' ? ab && ab.enabled === false : ab && ab.enabled === true, pass + ': the ad blocker is ' + (pass === 'off' ? 'off' : 'on'), ab);
+  const results = [];
+  for (const url of LIST) {
+    const name = siteName(url);
+    const rec = { site: name, url, pass };
+    let g = null;
+    try {
+      const id = await c.ev("(() => { const t = createTab('about:blank'); return (t && t.id) || getActiveTab().id; })()");
+      await sleep(800);
+      for (let i = 0; i < 40 && !g; i++) {
+        const ts = (await q.targets()).filter((t) => t.type === 'webview' && t.url === 'about:blank');
+        if (ts.length) { g = await new Cdp(ts[ts.length - 1].webSocketDebuggerUrl).open(); }
+        else await sleep(200);
+      }
+      if (!g) throw new Error('the new tab\'s page never showed up');
+      g.callMs = 20000;
+      const r = recorder(g);
+      for (const d of ['Runtime.enable', 'Log.enable', 'Network.enable', 'Page.enable']) await g.send(d);
+      await g.send('Page.navigate', { url });
+      await sleep(WAIT);
+      Object.assign(rec, r);
+      try { rec.probe = await g.ev(PROBE); } catch (e) { rec.probeError = e.message.slice(0, 200); }
+      try { await g.shot(path.join(dir, name + '.png')); rec.png = name + '.png'; } catch (e) { rec.pngError = e.message; }
+      g.close();
+      await c.ev('closeTab(' + id + '), 1').catch(() => 0);
+    } catch (e) {
+      rec.error = e.message.slice(0, 300);
+      if (g) g.close();
+    }
+    const v = verdict(rec);
+    rec.ok = v.ok; rec.why = v.why;
+    results.push(rec);
+    say(pass + ' ' + name + ': ' + (v.ok ? 'ok' : 'NOT OK (' + v.why.join('; ') + ')') + ' status ' + rec.status + ' title ' + JSON.stringify(rec.probe && rec.probe.title) +
+      ' errors ' + (rec.errors ? rec.errors.length : '?') + ' failed ' + (rec.failed ? rec.failed.length : '?') + (rec.error ? ' ERROR ' + rec.error : ''));
+    check(v.ok, pass + ' ' + name + ' loads', v.why.join('; '));
+    await sleep(500);
+  }
+  fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(results, null, 1));
+  await q.quit();
+}
+
+function controlPass(check, say) {
+  const dir = path.join(OUT, 'control');
+  fs.mkdirSync(dir, { recursive: true });
+  return new Promise((resolve) => {
+    const child = spawn(ELECTRON, [path.join(APP, 'tools', 'site-sweep-control.js'), '--out=' + dir, '--wait=' + WAIT, '--sites=' + LIST.join(',')], { cwd: path.join(APP, 'tools'), stdio: ['ignore', 'pipe', 'pipe'] });
+    let buf = '';
+    child.stdout.on('data', (d) => { buf += d; });
+    child.stderr.on('data', (d) => { buf += d; });
+    const t = setTimeout(() => { try { child.kill(); } catch (e) { /* gone */ } }, (WAIT + 30000) * LIST.length + 60000);
+    child.on('exit', (code) => {
+      clearTimeout(t);
+      for (const l of buf.split('\n')) if (/^\[control\]/.test(l)) say(l.slice(10).trim());
+      let results = [];
+      try { results = JSON.parse(fs.readFileSync(path.join(dir, 'results.json'), 'utf8')); } catch (e) { check(false, 'control: results.json', e.message + ' exit ' + code + ' ' + buf.slice(-400)); }
+      for (const rec of results) {
+        const v = verdict(rec);
+        rec.ok = v.ok; rec.why = v.why;
+        say('control ' + rec.site + ': ' + (v.ok ? 'ok' : 'NOT OK (' + v.why.join('; ') + ')') + ' status ' + rec.status + ' title ' + JSON.stringify(rec.probe && rec.probe.title) +
+          ' errors ' + (rec.errors ? rec.errors.length : '?') + ' failed ' + (rec.failed ? rec.failed.length : '?'));
+        check(v.ok, 'control ' + rec.site + ' loads', v.why.join('; '));
+      }
+      fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(results, null, 1));
+      resolve();
+    });
+  });
+}
+
+module.exports = { recorder, SITES };
+if (require.main === module) {
+  run('site-sweep', async ({ check, launch, say }) => {
+    fs.mkdirSync(OUT, { recursive: true });
+    for (const pass of PASSES) {
+      if (pass === 'control') await controlPass(check, say);
+      else await quartzPass(pass, launch, check, say);
+    }
+  });
+}

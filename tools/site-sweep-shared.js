@@ -1,0 +1,41 @@
+// tools/site-sweep-shared.js - what tools/site-sweep.js (Quartz passes) and tools/site-sweep-control.js (stock
+// Electron) both use: the in-page PROBE, the verdict on one site, and the file name of a site. Plain node, no deps.
+'use strict';
+
+/** The page's own words about the browser and itself, run inside the page. */
+const PROBE = `(async () => {
+  const d = navigator.userAgentData;
+  let hi = null;
+  try { hi = d ? await d.getHighEntropyValues(['fullVersionList', 'platformVersion', 'architecture', 'model', 'uaFullVersion']) : null; } catch (e) { hi = { error: String(e && e.message || e) }; }
+  const text = (document.body && document.body.innerText || '').replace(/\\s+/g, ' ').trim();
+  return {
+    href: location.href, title: document.title, ua: navigator.userAgent,
+    brands: d ? d.brands.map((b) => b.brand + ' ' + b.version) : null, mobile: d ? d.mobile : null, platform: d ? d.platform : null,
+    fullVersionList: hi && hi.fullVersionList ? hi.fullVersionList.map((b) => b.brand + ' ' + b.version) : hi,
+    webdriver: navigator.webdriver, chrome: typeof window.chrome, chromeKeys: window.chrome ? Object.keys(window.chrome) : null,
+    sw: 'serviceWorker' in navigator, pkc: typeof window.PublicKeyCredential,
+    cookieEnabled: navigator.cookieEnabled, plugins: navigator.plugins ? navigator.plugins.length : null,
+    langs: navigator.languages, text: text.slice(0, 400), textLen: text.length,
+  };
+})()`;
+
+const BAD_WORDS = /(just a moment|verify you are human|attention required|access denied|unusual traffic|something went wrong|an error occurred|there is an error|unsupported browser|browser is not supported|update your browser|enable javascript|checking your browser|are you a robot|captcha)/i;
+
+/** One verdict per site and pass, from what was recorded. */
+function verdict(r) {
+  const why = [];
+  if (!r.probe) why.push('no probe (' + (r.probeError || r.error || 'page gone') + ')');
+  if (r.status == null) why.push('no main-document response');
+  else if (r.status >= 400) why.push('status ' + r.status);
+  const words = r.probe ? ((r.probe.title || '') + ' ' + (r.probe.text || '')).match(BAD_WORDS) : null;
+  if (words) why.push('says "' + words[0] + '"');
+  if (r.probe && r.probe.textLen < 20) why.push('almost no text (' + r.probe.textLen + ' chars)');
+  return { ok: why.length === 0, why };
+}
+
+function siteName(url) {
+  const u = new URL(url);
+  return u.hostname.replace(/^www\./, '') + (u.pathname.length > 1 ? u.pathname.replace(/\W+/g, '_') : '');
+}
+
+module.exports = { PROBE, BAD_WORDS, verdict, siteName };
