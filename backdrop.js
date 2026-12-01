@@ -749,19 +749,21 @@
     imgEl.style.backgroundImage = bg;
     imgEl.setAttribute('data-swap', '');
     var swap = { under: under, end: end };
+    // The end event may never come (a hidden layer, an engine without it):
+    // the timer does the same work.
     var timer = setTimeout(end, HOME_SWAP_MS * 2);
-    function onEvent(e) { if (!e || e.target === imgEl) end(); }
+    var stop = typeof AbortController === 'function' ? new AbortController() : null;
+    var opts = stop ? { signal: stop.signal } : undefined;
     function end() {
       if (!swap.under) return;
       swap.under = null;
       clearTimeout(timer);
-      imgEl.removeEventListener('animationend', onEvent);
-      imgEl.removeEventListener('animationcancel', onEvent);
+      if (stop) stop.abort();   // both listeners go with it
       imgEl.removeAttribute('data-swap');
       if (under.parentNode) under.parentNode.removeChild(under);
     }
-    imgEl.addEventListener('animationend', onEvent);
-    imgEl.addEventListener('animationcancel', onEvent);
+    imgEl.addEventListener('animationend', function (e) { if (!e || e.target === imgEl) end(); }, opts);
+    imgEl.addEventListener('animationcancel', function (e) { if (!e || e.target === imgEl) end(); }, opts);
     return swap;
   }
 
