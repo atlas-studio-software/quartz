@@ -9,7 +9,7 @@
 // requests (with Chromium's reason), what the page says about the browser (navigator.userAgent, userAgentData
 // brands and full versions, webdriver, window.chrome, service workers, PublicKeyCredential), the first words on
 // the page, and a PNG of the page. Everything goes to <out>/site-sweep/<pass>/ (results.json + <site>.png).
-//   node tools/site-sweep.js [--out=suite-out] [--passes=on,off,control] [--only=chatgpt.com,...] [--wait=15000]
+//   node tools/site-sweep.js [--out=suite-out] [--passes=on,off,control] [--only=chatgpt.com,...] [--wait=15000] [--repeat=N]
 // Ends with "site-sweep: N passed, M failed": a pass/site counts as passed when its page loaded (status < 400)
 // and shows no error or challenge words; the per-site lines say why not. A bot check aimed at the runner's IP
 // shows as a challenge in all three passes, the control included.
@@ -24,6 +24,10 @@ const opt = (k, d) => { const a = argv.find((x) => x.startsWith('--' + k + '='))
 const OUT = path.join(path.resolve(opt('out', path.join(APP, 'suite-out'))), 'site-sweep');
 const WAIT = Number(opt('wait', '15000'));
 const PASSES = opt('passes', 'on,off,control').split(',');
+// --repeat=N (1-30): N rounds of all the passes, each pass a fresh profile (a fresh process for control), the
+// passes taking turns so a change on the runner's side lands on all of them alike; out/<pass>-<round>/, and one
+// "repeat <pass> <site>: ok/N loaded" line per pass and site at the end.
+const REPEAT = Math.max(1, Math.min(30, Math.floor(Number(opt('repeat', '1'))) || 1));
 const PORT = 9685;
 const SITES = [
   'https://chatgpt.com/', 'https://claude.ai/', 'https://gemini.google.com/', 'https://www.google.com/',
@@ -68,8 +72,8 @@ function recorder(cdp) {
 }
 
 
-async function quartzPass(pass, launch, check, say) {
-  const dir = path.join(OUT, pass);
+async function quartzPass(pass, launch, check, say, dirName) {
+  const dir = path.join(OUT, dirName || pass);
   fs.mkdirSync(dir, { recursive: true });
   // nodrm: the ad blocker on, and no DRM page watcher (drm-main.js, QUARTZ_TEST_NO_DRM_WATCH, test runs only)
   const q = await launch({ cdp: PORT, env: pass === 'nodrm' ? { QUARTZ_TEST_NO_DRM_WATCH: '1' } : {} });
@@ -125,7 +129,8 @@ async function quartzPass(pass, launch, check, say) {
   for (const url of LIST) await visit(url, pass);
   // The ad blocker on: every site that did not load is tried again in the SAME session with only that site on the
   // ad blocker's allowlist (its two exception rules, main.js allowRulesFor), so a difference is the blocker's alone.
-  if (pass === 'on') {
+  // Not when repeating: a repeat counts first visits only, and the retry would double its time.
+  if (pass === 'on' && REPEAT === 1) {
     for (const rec of results.filter((r) => r.pass === 'on' && !r.ok)) {
       const host = new URL(rec.url).hostname.replace(/^www\./, '');
       await c.ev('window.api.adblock.allowHost(' + JSON.stringify(host) + ', true), 1');
@@ -138,10 +143,11 @@ async function quartzPass(pass, launch, check, say) {
   }
   fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(results, null, 1));
   await q.quit();
+  return results;
 }
 
-function controlPass(check, say) {
-  const dir = path.join(OUT, 'control');
+function controlPass(check, say, dirName) {
+  const dir = path.join(OUT, dirName || 'control');
   fs.mkdirSync(dir, { recursive: true });
   return new Promise((resolve) => {
     const child = spawn(ELECTRON, [path.join(APP, 'tools', 'site-sweep-control.js'), '--out=' + dir, '--wait=' + WAIT, '--sites=' + LIST.join(',')], { cwd: path.join(APP, 'tools'), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -162,7 +168,7 @@ function controlPass(check, say) {
         check(v.ok, 'control ' + rec.site + ' loads', v.why.join('; '));
       }
       fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(results, null, 1));
-      resolve();
+      resolve(results);
     });
   });
 }
@@ -191,10 +197,21 @@ module.exports = { recorder, SITES };
 if (require.main === module) {
   run('site-sweep', async ({ check, launch, say }) => {
     fs.mkdirSync(OUT, { recursive: true });
-    for (const pass of PASSES) {
-      if (pass === 'control') await controlPass(check, say);
-      else if (pass === 'rules') await rulesPass(check, say);
-      else await quartzPass(pass, launch, check, say);
+    const tally = {};   // pass -> site -> { ok, n }
+    for (let round = 1; round <= REPEAT; round++) {
+      for (const pass of PASSES) {
+        const dir = REPEAT > 1 ? pass + '-' + round : pass;
+        let recs = [];
+        if (pass === 'control') recs = await controlPass(check, say, dir);
+        else if (pass === 'rules') await rulesPass(check, say);
+        else recs = await quartzPass(pass, launch, check, say, dir);
+        for (const r of recs || []) {
+          if (r.pass && r.pass !== pass) continue;
+          const t = ((tally[pass] = tally[pass] || {})[r.site] = tally[pass][r.site] || { ok: 0, n: 0 });
+          t.n++; if (r.ok) t.ok++;
+        }
+      }
     }
+    if (REPEAT > 1) for (const pass of Object.keys(tally)) for (const site of Object.keys(tally[pass])) say('repeat ' + pass + ' ' + site + ': ' + tally[pass][site].ok + '/' + tally[pass][site].n + ' loaded');
   });
 }
