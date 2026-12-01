@@ -3,10 +3,15 @@
  * drm-preload.js -- tells Quartz when a page's video needs DRM it cannot play.
  *
  * Registered by drm-main.js as a SESSION preload (type 'frame'), the same
- * mechanism spell-preload.js and Ghostery use: it reaches every frame of every
- * guest without going near will-attach-webview, which strips any preload a
- * page asks for and must keep doing so. It runs in the ISOLATED world, so the
- * page never sees ipcRenderer or this file's state.
+ * mechanism spell-preload.js and Ghostery use: it reaches every guest without
+ * going near will-attach-webview, which strips any preload a page asks for and
+ * must keep doing so. It runs in the ISOLATED world, so the page never sees
+ * ipcRenderer or this file's state.
+ *
+ * It runs in a guest's TOP frame only. Electron loads preloads in subframes
+ * only with nodeIntegrationInSubFrames, which main.js pins off for every guest,
+ * so no iframe is watched, same-origin or cross-site (drm-e2e checks both).
+ * The frame code below (topAddress) is kept for the day that changes.
  *
  * Two observations, reported to main once each per document:
  *
@@ -32,7 +37,7 @@
  * the two together per tab.
  *
  * Runs only on the streaming sites drm-sites.js watchesUrl() lists (see
- * watchedHere below); on every other page it asks main once and does nothing.
+ * watchedHere below); on every other page it does nothing.
  * Skips non-web frames (Quartz's own pages, about:, data:) entirely.
  */
 const { ipcRenderer, contextBridge } = require('electron');

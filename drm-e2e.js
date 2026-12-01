@@ -256,15 +256,23 @@ async function guest(urlRe) {
     const cki = await info('ck');
     check(cki.bar === null && cki.seen.denied.length === 0, 'clearkey: no bar, nothing reported', cki);
 
-    // ---- 3b. frames: a cross-site frame (its own renderer process) inside a watched page is watched, by the
-    // list it got at creation (additionalArguments) and its top frame's origin; inside an ordinary page it is not.
-    for (const [name, top, frame, watched] of [['fw', W, B, true], ['fb', B, B, false]]) {
+    // ---- 3b. frames: NO subframe is watched, only a guest's top frame. Electron runs a preload in
+    // subframes only with nodeIntegrationInSubFrames, which main.js pins off for every guest (a guest must
+    // not host a Node-capable frame), so drm-preload.js never runs in an iframe: not a cross-site one (its
+    // own renderer process), and not a same-origin one either. The same-origin case shows the cause is the
+    // preload not running at all, not how a frame learns the list. The top frame of the watched page is
+    // checked too, so the frames' plain functions are not a page the watcher missed.
+    const NATIVE = 'function requestMediaKeySystemAccess() { [native code] }';
+    const LOOK = 'Function.prototype.toString.call(navigator.requestMediaKeySystemAccess)';
+    for (const [name, top, frame, what] of [['fw', W, B, 'a cross-site frame inside a watched page'],
+      ['fs', W, W, 'a same-origin frame inside a watched page'], ['fb', B, B, 'a frame inside an ordinary page']]) {
       await open(name, top + '/outer.html?f=' + encodeURIComponent(frame + '/frame.html'));
       const gO = await guest(new RegExp(top.replace(/[.:/]/g, (ch) => '\\' + ch) + '/outer\\.html'));
       const look = await gO.waitFor('window.__frameLook', 12000).catch((e) => 'ERR ' + e.message);
+      const topLook = await gO.ev(LOOK).catch((e) => 'ERR ' + e.message);
       gO.close();
-      check(watched ? (/\[native code\]/.test(look) && look !== 'function requestMediaKeySystemAccess() { [native code] }') : look === 'function requestMediaKeySystemAccess() { [native code] }',
-        (watched ? 'a cross-site frame inside a watched page is watched' : 'a frame inside an ordinary page keeps the browser’s own EME function'), look);
+      check(look === NATIVE, what + ' is not watched: it keeps the browser’s own EME function', look);
+      if (top === W) check(/\[native code\]/.test(topLook) && topLook !== NATIVE, what + ': its top frame is watched', topLook);
       await chrome.ev('closeTab(window.__t.' + name + '.id), 1');
     }
 

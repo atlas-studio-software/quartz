@@ -869,9 +869,12 @@ sandboxed preload at creation, never by a message: main puts `DrmSites.watchRule
 JSON, one `--quartz-drm-watch=` argument, `drm-main.js` `preloadArg`) in every guest's
 `webPreferences.additionalArguments` (will-attach-webview, the sign-in popups, Lumen's sheets), and
 the preload reads `process.argv`. Its matcher is a line-for-line copy of `watchesByRules` (the test
-fails if they differ). A cross-origin frame knows only its top frame's origin
-(`location.ancestorOrigins`), so the Prime Video path rule can't apply to its top. A guest with no
-list is not watched and Settings says so. Every other page keeps the browser's own EME functions: a wrapped function prints
+fails if they differ). The watcher runs in a guest's TOP frame only: Electron loads preloads
+(session ones included) in subframes only with `nodeIntegrationInSubFrames`, which every guest has
+pinned off, so no iframe is watched, same-origin or cross-site. That was already so before the list
+moved (f196c45's per-frame `drm:watch-here` never ran in a subframe either); drm-e2e states it with a
+cross-site and a same-origin frame inside a watched page. Turning the switch on is a security call,
+not a DRM fix. A guest with no list is not watched and Settings says so. Every other page keeps the browser's own EME functions: a wrapped function prints
 as `function () { [native code] }`, without its name, which a site's bot check can read. The cost:
 an unknown streaming site gets no behaviour bar any more. Settings → Protected video says the scope.
 Tests: `tests/drm-watch-scope-test.js`; the e2e uses 127.0.0.2 (`QUARTZ_DRM_TEST_WATCH`) as a
