@@ -41,8 +41,11 @@ run('frost-heal-e2e', async ({ check, launch, say, profileDir }) => {
     await c.ev("setThemeMode('dark'), 1");
     await c.ev("Settings.setBackground({ kind: 'builtin', id: '" + BG + "' }), 1");
     await c.waitFor("(() => { const s = Backdrop.state(); return s.kind === 'builtin' && s.state === 'ok' ? 1 : null; })()", 20000).catch(() => null);
-    const ready = await c.waitFor('(() => { const p = window.Frost && Frost.payload ? Frost.payload() : null; return p && p.iw > 0 ? [p.iw, p.ih] : null; })()', 20000).catch(() => null);
-    check(Array.isArray(ready), 'the chrome has blurred copies of the picture', ready);
+    // The copies from the FULL picture (frost.js pictureNow: .bg-clear-img once the Home's sharp layer is up), not the first
+    // ones from the small .bg-photo bitmap: that one is rendered at the window's first size, which Windows clamps to a small
+    // runner's screen before the exact size lands, so its aspect (and the wrong copy's edge below) would vary run to run.
+    const ready = await c.waitFor("(() => { const p = window.Frost && Frost.payload ? Frost.payload() : null; return p && p.iw > 0 && Frost.state().source === 'full picture' ? [p.iw, p.ih] : null; })()", 20000).catch(() => null);
+    check(Array.isArray(ready), 'the chrome has blurred copies of the full picture', ready);
     const [iw, ih] = Array.isArray(ready) ? ready : [0, 0];
 
     // A page tab in front, so the launch's own Home is hidden (never given the wrong box).
@@ -88,6 +91,13 @@ run('frost-heal-e2e', async ({ check, launch, say, profileDir }) => {
       say(label + ': view ' + JSON.stringify(vr) + ' wrong copy ends at x ' + Math.round(bad) + ', ' + isl.length + ' islands, state ' + JSON.stringify(st));
       const past = isl.filter((x) => x.r > bad + 20);
       check(past.length > 0, label + ': some island reaches past the wrong copy\'s edge (x ' + Math.round(bad) + ')', isl.map((x) => x.name + ' ' + Math.round(x.l) + '-' + Math.round(x.r)));
+      // the coverage this test is about, said outright: the chrome still sends the full picture's copies, and the four
+      // islands right of the wrong copy's edge all reach past it (so each gets its pixel check below)
+      const now = await c.ev('(() => { const p = window.__healTestPayload ? window.__healTestPayload() : null; return p ? [p.iw, p.ih] : null; })()');
+      check(JSON.stringify(now) === JSON.stringify([iw, ih]), label + ': the chrome still sends the full picture\'s copies (' + iw + ' x ' + ih + ')', now);
+      const PAST_NAMES = ['search', 'stats', 'mod-session', 'mod-stocks'];
+      const missing = PAST_NAMES.filter((n) => !past.some((x) => x.name === n && !x.clock && x.r - x.l > 30 && x.b - x.t > 20));
+      check(missing.length === 0, label + ': search, stats, mod-session and mod-stocks all reach past the wrong copy\'s edge (x ' + Math.round(bad) + ')', { missing, islands: isl.map((x) => x.name + ' ' + Math.round(x.l) + '-' + Math.round(x.r)) });
 
       // the CSS: every island's copy covers its own rect
       for (const x of isl) {
