@@ -34,6 +34,8 @@ app.whenReady().then(async () => {
     const wc = win.webContents;
     const docIds = new Set();
     try {
+      // a page first: a fresh hidden window's debugger answers nothing until one has loaded
+      await within(wc.loadURL('about:blank'), 10000, 'about:blank');
       wc.debugger.attach('1.3');
       wc.debugger.on('message', (_e, method, p) => {
         if (method === 'Runtime.consoleAPICalled' && (p.type === 'error' || p.type === 'assert')) rec.errors.push('console: ' + (p.args || []).map((a) => a.value !== undefined ? String(a.value) : (a.description || a.type)).join(' ').slice(0, 300));
@@ -47,6 +49,7 @@ app.whenReady().then(async () => {
       wc.loadURL(url).catch((e) => { rec.loadError = String(e.message || e).slice(0, 200); });
       await sleep(WAIT);
       try { rec.probe = await within(wc.executeJavaScript(PROBE, true), 10000, 'the probe'); } catch (e) { rec.probeError = String(e.message || e).slice(0, 200); }
+      if (rec.probe && rec.probe.textLen < 20) { await sleep(8000); rec.late = true; try { rec.probe = await within(wc.executeJavaScript(PROBE, true), 10000, 'the probe'); } catch (e) { /* keep the first */ } }
       try {
         const shot = await within(wc.debugger.sendCommand('Page.captureScreenshot', { format: 'png' }), 10000, 'captureScreenshot');
         fs.mkdirSync(OUT, { recursive: true });

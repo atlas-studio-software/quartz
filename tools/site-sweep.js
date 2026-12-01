@@ -31,6 +31,8 @@ const SITES = [
   'https://discord.com/app', 'https://open.spotify.com/', 'https://www.netflix.com/', 'https://www.amazon.com/',
   'https://outlook.live.com/', 'https://docs.google.com/', 'https://www.bing.com/', 'https://www.twitch.tv/',
   'https://www.instagram.com/', 'https://www.linkedin.com/', 'https://nowsecure.nl/', 'https://webauthn.io/',
+  // sign-in pages (ChatGPT's own, Google's) and a public Cloudflare Turnstile demo whose token the probe reads
+  'https://auth.openai.com/log-in', 'https://accounts.google.com/', 'https://2captcha.com/demo/cloudflare-turnstile',
 ];
 const only = opt('only', '');
 const LIST = only ? SITES.filter((u) => only.split(',').some((h) => u.includes(h))) : SITES;
@@ -99,6 +101,8 @@ async function quartzPass(pass, launch, check, say) {
       await sleep(WAIT);
       Object.assign(rec, r);
       try { rec.probe = await g.ev(PROBE); } catch (e) { rec.probeError = e.message.slice(0, 200); }
+      // a single-page app can still be drawing: one more look before a blank page counts
+      if (rec.probe && rec.probe.textLen < 20) { await sleep(8000); rec.late = true; try { rec.probe = await g.ev(PROBE); } catch (e) { /* keep the first */ } }
       const png = name + (tag === pass ? '' : '-' + tag) + '.png';
       try { await g.shot(path.join(dir, png)); rec.png = png; } catch (e) { rec.pngError = e.message; }
       g.close();

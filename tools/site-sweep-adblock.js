@@ -18,7 +18,8 @@ const { ElectronBlocker } = require('@ghostery/adblocker-electron');
     });
     const styles = String(r.styles || '');
     console.log('[adblock] ' + host + ': ' + (r.scripts || []).length + ' scriptlet(s), styles ' + styles.length + ' chars, extended ' + (r.extended || []).length);
-    for (const s of (r.scripts || [])) console.log('[adblock] ' + host + ' scriptlet: ' + String(s).replace(/\s+/g, ' ').slice(0, 400));
+    // a scriptlet is the library's function text and, at its end, the call with the rule's arguments
+    for (const s of (r.scripts || [])) { const t = String(s).replace(/\s+/g, ' '); console.log('[adblock] ' + host + ' scriptlet: ' + t.slice(0, 80) + ' ... ' + t.slice(-500)); }
     for (const rule of styles.split('}').map((x) => x.trim()).filter(Boolean).slice(0, 40)) console.log('[adblock] ' + host + ' style: ' + rule.replace(/\s+/g, ' ').slice(0, 300) + '}');
     for (const e of (r.extended || []).slice(0, 20)) console.log('[adblock] ' + host + ' extended: ' + JSON.stringify(e).slice(0, 300));
   }

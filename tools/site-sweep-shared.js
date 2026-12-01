@@ -22,6 +22,9 @@ const PROBE = `(async () => {
     }).slice(0, 12).map((e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className ? '.' + e.className.trim().split(/\\s+/).slice(0, 3).join('.') : '') +
       ' [' + getComputedStyle(e).display + '/' + getComputedStyle(e).visibility + '/' + getComputedStyle(e).opacity + ']'),
     elements: document.getElementsByTagName('*').length,
+    // Cloudflare Turnstile on the page: its widget frames, and the length of each token it handed back (0 = not solved)
+    turnstile: { frames: document.querySelectorAll('iframe[src*="challenges.cloudflare.com"]').length,
+      tokens: [...document.querySelectorAll('input[name="cf-turnstile-response"]')].map((i) => i.value.length) },
   };
 })()`;
 
