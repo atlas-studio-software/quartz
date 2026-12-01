@@ -99,19 +99,27 @@ run('frost-monitor-e2e', async ({ check, launch, say }) => {
         " return 'ok'; })()");
       check(wrapped === 'ok', label + (B ? ': the chrome gives the Home the wrong box' : ': the chrome gives the Home its own box'), wrapped);
       // the window's place, as the chrome hears it from Look Sync
+      // The off-screen test window's own place (Look Sync's real 'lookplace' events) must not land after the told one:
+      // while a place is told, a capture listener stops every other 'lookplace' before backdrop.js hears it.
       const told = await c.ev('(() => { const P = ' + JSON.stringify(P) + '; if (!window.LookSync) return "no LookSync"; try { LookSync.place = () => P; } catch (e) { return "LookSync.place is read-only"; }' +
+        ' window.__monTestPlace = JSON.stringify(P);' +
+        " if (!window.__monTestGate) { window.__monTestGate = true; document.addEventListener('lookplace', (e) => { if (window.__monTestPlace && JSON.stringify(e.detail) !== window.__monTestPlace) e.stopImmediatePropagation(); }, true); }" +
         " document.dispatchEvent(new CustomEvent('lookplace', { detail: P })); return 'ok'; })()");
       check(told === 'ok', label + ': the chrome is told the window place', told);
       const dx = P.display.x - P.content.x, dy = P.display.y - P.content.y;   // the monitor's top-left in window px
       const mon = { l: dx, t: dy, r: dx + P.display.width, b: dy + P.display.height };
-      const lined = await c.waitFor("(() => { const e = document.querySelector('.bg-photo'); return e && e.hasAttribute('data-lined') && e.hasAttribute('data-ready') && Backdrop.state().state === 'ok' ? 1 : null; })()", 20000).catch((e) => e.message);
-      check(lined === 1, label + ': the chrome lines the picture up with the monitor', lined);
+      const lined = await c.waitFor("(() => { const e = document.querySelector('.bg-photo'); const s = Backdrop.toprowSource(); const pl = s && s.place;" +
+        ' return e && e.hasAttribute(\'data-lined\') && e.hasAttribute(\'data-ready\') && Backdrop.state().state === \'ok\' && pl && pl.content.x === ' + P.content.x + ' && pl.content.y === ' + P.content.y +
+        ' && pl.display.width === ' + P.display.width + ' && s.layout && s.layout.monW === ' + P.display.width + ' ? 1 : null; })()', 20000).catch((e) => e.message);
+      check(lined === 1, label + ': the chrome lines the picture up with the told monitor', lined);
       await sleep(1500);   // the move ends (MOVE_END_MS), the push lands, place() runs, the shade fades settle
 
       // box = what the Home is given (wrapped in C); real = the chrome's own lined box, from the unwrapped payload
       const box = await c.ev("(() => { const vr = getActiveTab().viewEl.getBoundingClientRect(); const rel = (p) => p && p.picture ? [p.picture.left - vr.left, p.picture.top - vr.top, p.picture.width, p.picture.height].map((v) => Math.round(v * 10) / 10) : null;" +
         ' const p = Frost.payload(), q = (window.__monTestPayload || Frost.payload)(); return p && p.picture && q && q.picture ? { box: rel(p), real: rel(q), vr: [vr.left, vr.top, vr.width, vr.height], iw: q.iw, ih: q.ih } : null; })()');
       say(label + ': monitor in window px ' + JSON.stringify(mon) + ', the picture box given to the Home and the chrome\'s own ' + JSON.stringify(box));
+      check(!!box && Math.abs(box.real[0] - (mon.l - box.vr[0])) <= 1 && Math.abs(box.real[1] - (mon.t - box.vr[1])) <= 1 && Math.abs(box.real[2] - P.display.width) <= 1,
+        label + ': the chrome\'s own picture box is the told monitor, in the Home\'s px', box && { real: box.real, want: [mon.l - box.vr[0], mon.t - box.vr[1], P.display.width, P.display.height] });
       const g = await guestOf();
       if (!g || !box) { check(false, label + ': the Home guest is on screen and the chrome has a picture box', { guest: !!g, box }); continue; }
       const got = await g.waitFor('(() => { const gr = Frost.ground(); return gr && gr.ready && gr.box && Math.abs(gr.box.left - (' + box.box[0] + ')) < 1 && Math.abs(gr.box.top - (' + box.box[1] + ')) < 1 && Math.abs(gr.box.width - ' + box.box[2] + ') < 1 ? [gr.box.left, gr.box.top, gr.box.width, gr.box.height] : null; })()', 15000).catch((e) => e.message);
