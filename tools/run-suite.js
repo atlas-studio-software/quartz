@@ -167,6 +167,8 @@ const TESTS = [
   // A Home picture box that leaves part of the page bare: the islands take the page's own cover, say why,
   // and write one rate-limited, numbers-only quartz.log line (frost.js healed, app.js, log.js).
   { name: 'frost-heal', file: 'tests/frost-heal-test.js' },
+  // The client hints on the wire equal navigator.userAgentData's brands (clienthints.js): only Electron is taken out.
+  { name: 'clienthints', file: 'tests/clienthints-test.js' },
   // The accent per theme (look-sync v2.2): light on the islands profile (189 = #083f49), dark as it was.
   { name: 'accent-light', file: 'tests/accent-light-test.js' },
   // The new tab's shortcut chips (app.js slice): a fresh profile does not show the Saved row twice.

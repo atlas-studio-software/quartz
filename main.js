@@ -189,12 +189,6 @@ function chromeOnlyUserAgent() {
 
 app.userAgentFallback = chromeOnlyUserAgent();
 
-/** The one Chrome major the UA string and the client hints both have to claim. */
-const CHROME_MAJOR = String(
-  (app.userAgentFallback.match(/\sChrome\/(\d+)/) || [])[1] ||
-    String(process.versions.chrome || '0').split('.')[0]
-);
-
 /**
  * Windows 11 22H2 (build 22621) is the first release where DWM exposes the
  * acrylic system backdrop to apps. os.release() looks like '10.0.26200'.
@@ -2869,6 +2863,8 @@ try { WatchPreview = require('./watch/preview'); } catch (err) { WatchPreview = 
    request header, added inside the client-hint fix's listener below (imgcache.js says why it is
    a request header and not onHeadersReceived, which the ad blocker owns). */
 const ImgCache = require('./imgcache');
+/* The client hints on the wire, kept equal to navigator.userAgentData (only Electron is taken out). */
+const ClientHints = require('./clienthints');
 /* Log lines name a request's host, never its URL (a query string can carry a key). */
 const { safeHost } = require('./safehost');
 
@@ -2884,6 +2880,12 @@ const { safeHost } = require('./safehost');
  * still say Electron, which is the signature of a spoofed client. X's login
  * endpoints do exactly that check, so both have to agree.
  *
+ * A third place says it too: navigator.userAgentData in the page, which
+ * nothing here changes. The headers therefore keep Chromium's own brand list
+ * and take out only an Electron entry (clienthints.js). A hand-made list with
+ * "Google Chrome" in it, sent while the page read a different one, was itself
+ * the mismatch bot checks look for.
+ *
  * Electron allows ONE listener per webRequest event per session, and the
  * Ghostery adapter already owns onBeforeRequest and onHeadersReceived (see the
  * ad-blocking section). onBeforeSendHeaders is free and nothing else in the app
@@ -2898,39 +2900,15 @@ const { safeHost } = require('./safehost');
  */
 function installClientHintFix(sess) {
   if (clientHintsFixed) return;
-  const brands =
-    '"Chromium";v="' + CHROME_MAJOR + '", ' +
-    '"Google Chrome";v="' + CHROME_MAJOR + '", ' +
-    '"Not_A Brand";v="24"';
 
   try {
     sess.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'] }, (details, callback) => {
       const requestHeaders = (details && details.requestHeaders) || {};
       let sendHeaders = requestHeaders;
       try {
-        for (const key of Object.keys(requestHeaders)) {
-          const lower = key.toLowerCase();
-          if (lower === 'sec-ch-ua') {
-            // Only ever REWRITTEN, never added: Chromium sends this on secure
-            // contexts only, and inventing it elsewhere is its own tell.
-            requestHeaders[key] = brands;
-            continue;
-          }
-          if (lower === 'sec-ch-ua-full-version-list') {
-            // Chrome sends it; there is no honest value for it here, and an
-            // absent hint is normal (the site can ask for it again).
-            delete requestHeaders[key];
-            continue;
-          }
-          const value = Array.isArray(requestHeaders[key])
-            ? requestHeaders[key].join(' ')
-            : String(requestHeaders[key] == null ? '' : requestHeaders[key]);
-          if (!value.includes('Electron')) continue;
-          // A UA that still names Electron gets CORRECTED rather than dropped:
-          // a request with no User-Agent at all is more suspicious, not less.
-          if (lower === 'user-agent') requestHeaders[key] = app.userAgentFallback;
-          else delete requestHeaders[key];
-        }
+        // The client hints say what navigator.userAgentData says (clienthints.js): a header changes only
+        // where it names Electron. A hand-made Chrome brand list here once disagreed with the page's own.
+        ClientHints.rewrite(requestHeaders, app.userAgentFallback);
         const embedRef = WatchPreview ? WatchPreview.embedReferer(details) : '';
         if (embedRef) requestHeaders.Referer = embedRef;
         // Only a results-page picture from imgs.search.brave.com changes; never throws.
