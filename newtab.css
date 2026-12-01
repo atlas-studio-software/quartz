@@ -3012,6 +3012,11 @@ body.home-unfold { --home-fold: 0; }
   font-weight: 500;
   line-height: 32px;
 }
+/* The state word (Spotify auto-pause: On / Off / Holding) is the design's
+   .session .big.ok, 15 / 600, not the count's 20: drawn at 20 it was as
+   large and as heavy as the count (Segoe UI Variable has no Medium, so the
+   count's 500 already draws as its Semibold). */
+.module-session #read-autopause { font-size: var(--look-fs-l); font-weight: 600; }
 .module-session .mod-label { color: var(--text-2); font-size: var(--look-fs-m); }
 .module-session .mod-music { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--hairline); }
 .module-session .mod-music-head { height: auto; margin: 0 0 8px; }

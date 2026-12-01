@@ -236,6 +236,12 @@ check(!/rgba?\((?!var)/.test(css), 'islands.css: no raw colour, every one throug
     'Home chips and tiles: --float-hi on hover, rising 1 / 2 px (the design), 0.97 pressed');
   const tr = (ncss.match(/\.chip, \.rtile \{\s*transition:[^}]*\}/) || [''])[0] + (css.match(/\.navrow > button, #newtab, #workspace-pill \{\s*transition:[^}]*\}/) || [''])[0];
   check(tr && !/box-shadow|filter/.test(tr) && (tr.match(/scale var\(--m-press\)/g) || []).length === 2, 'the press scales in 160; no shadow or filter is animated', tr);
+  // The session card (the design's .session): the count is its .big, 20 / 500 in the display face; the state
+  // word (Spotify auto-pause: On / Off) is its .big.ok, 15 / 600, not the count's 20. Drawn at 20 the word was
+  // as large and as heavy as the count (Segoe UI Variable has no Medium, so 500 draws as its Semibold).
+  check(/\.module-session \.mod-value \{[^}]*font-family: var\(--font-display\);[^}]*font-size: var\(--look-fs-xl\);[^}]*font-weight: 500;/.test(ncss)
+    && /\.module-session #read-autopause \{ font-size: var\(--look-fs-l\); font-weight: 600; \}/.test(ncss),
+    'the session card: the count 20 / 500 (.big), the state word 15 / 600 (.big.ok)');
 }
 
 /* ---- pop-over motion (LOOK.md section 10) ---- */
