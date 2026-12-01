@@ -211,6 +211,99 @@ try {
   ok(!/saturate\(/.test(cssCode), 'backdrop.css: no saturate()');
   ok(/var\(--chrome-glass-a, 0\.2\)\)/.test(cssCode) && !/var\(--chrome-glass-a, 0\.(5|45|3)\)/.test(cssCode),
     'backdrop.css: the wash fallback is the seed Dim .20 in both themes (CONTRACT, 2026-11-24)');
+
+  /* ---- 5. a new picture while the Home is up: a cross-fade ------------- */
+  // backdrop.js swapHomePicture over a tiny fake element: the old picture stays on an under-layer (a copy of
+  // .bg-clear-img with its lined-up box) while the new one fades in over it, and the under-layer goes when the
+  // fade ends (animationend / animationcancel / a fallback timer); reduced motion, or nothing up yet, is a plain swap.
+  const fakeEl = (cls) => ({
+    className: cls, style: {}, attrs: {}, parentNode: null, children: [], listeners: {},
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    removeAttribute(k) { delete this.attrs[k]; },
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+    getAttribute(k) { return this.hasAttribute(k) ? this.attrs[k] : null; },
+    cloneNode() { const c = fakeEl(this.className); Object.assign(c.style, this.style); Object.assign(c.attrs, this.attrs); return c; },
+    appendChild(n) { n.parentNode = this; this.children.push(n); return n; },
+    insertBefore(n, ref) { n.parentNode = this; const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, n); return n; },
+    removeChild(n) { this.children = this.children.filter((c) => c !== n); n.parentNode = null; return n; },
+    addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
+    removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] || []).filter((g) => g !== f); },
+    fire(t, ev) { (this.listeners[t] || []).slice().forEach((f) => f(Object.assign({ type: t, target: this }, ev || {}))); }
+  });
+  const homeWith = (bg) => {
+    const box = fakeEl('bg-clear');
+    const img = box.appendChild(fakeEl('bg-clear-img'));
+    if (bg) {
+      img.style.backgroundImage = bg;
+      img.style.width = '2560px'; img.style.height = '1440px'; img.style.transform = 'translate(-120px, -48px)';
+      img.setAttribute('data-lined', '');
+    }
+    return { box, img };
+  };
+  const S = B.swapHomePicture;
+  ok(typeof S === 'function', 'backdrop.js exports swapHomePicture in node');
+  if (typeof S === 'function') {
+    const realSet = global.setTimeout, realClear = global.clearTimeout;
+    let timers = [];
+    global.setTimeout = (f, ms) => { timers.push({ f, ms }); return timers.length; };
+    global.clearTimeout = () => {};
+    try {
+      // a second picture while the Home is on: the old one under the new one during the fade
+      let h = homeWith('url("file:///a.jpg")');
+      let s = S(h.img, 'url("file:///b.jpg")', true);
+      const under = s && s.under;
+      ok(!!under && h.box.children.length === 2 && h.box.children[0] === under && h.box.children[1] === h.img,
+        'second picture, Home on: an under-layer sits right under the picture during the fade', h.box.children.map((c) => c.className));
+      ok(!!under && under.style.backgroundImage === 'url("file:///a.jpg")' && h.img.style.backgroundImage === 'url("file:///b.jpg")',
+        'the under-layer keeps the OLD picture, the layer above has the new one', under && under.style);
+      ok(!!under && under.style.width === '2560px' && under.style.height === '1440px' && under.style.transform === 'translate(-120px, -48px)' &&
+        under.hasAttribute('data-lined'), 'the under-layer sits exactly where the old picture sat (the lined-up box and translate)', under && under.style);
+      ok(!!under && under.className === 'bg-clear-under' && !under.hasAttribute('data-swap'),
+        'the under-layer is not a second .bg-clear-img (frost.js and the e2e find the picture by that class) and does not animate', under && under.className);
+      ok(h.img.hasAttribute('data-swap'), 'the new picture fades in (data-swap, backdrop.css bg-home-swap)');
+      ok(timers.length === 1 && timers[0].ms >= 280, 'a fallback timer takes the under-layer away even if no animation event comes', timers);
+      h.img.fire('animationend', { animationName: 'bg-home-swap' });
+      ok(h.box.children.length === 1 && h.box.children[0] === h.img && !h.img.hasAttribute('data-swap') && s.under === null,
+        'the fade done: the under-layer is gone and nothing is left animating or filling', h.box.children.map((c) => c.className));
+      // cancelled (the layer hidden mid-fade) and the fallback timer both end it too
+      timers = [];
+      h = homeWith('url("file:///a.jpg")');
+      s = S(h.img, 'url("file:///c.jpg")', true);
+      h.img.fire('animationcancel', { animationName: 'bg-home-swap' });
+      ok(h.box.children.length === 1 && !h.img.hasAttribute('data-swap'), 'animationcancel ends the swap as well');
+      timers = [];
+      h = homeWith('url("file:///a.jpg")');
+      s = S(h.img, 'url("file:///d.jpg")', true);
+      if (timers[0]) timers[0].f();
+      ok(h.box.children.length === 1 && !h.img.hasAttribute('data-swap') && s && s.under === null, 'the fallback timer ends the swap');
+      // reduced motion: a plain swap
+      timers = [];
+      h = homeWith('url("file:///a.jpg")');
+      s = S(h.img, 'url("file:///b.jpg")', false);
+      ok(s === null && h.box.children.length === 1 && h.img.style.backgroundImage === 'url("file:///b.jpg")' && !h.img.hasAttribute('data-swap') && timers.length === 0,
+        'reduced motion: a plain swap, no under-layer, no fade', h.box.children.map((c) => c.className));
+      // nothing up yet (the first show): plain, the layer's own bg-home-in does the fade
+      h = homeWith(null);
+      s = S(h.img, 'url("file:///b.jpg")', true);
+      ok(s === null && h.box.children.length === 1 && h.img.style.backgroundImage === 'url("file:///b.jpg")' && !h.img.hasAttribute('data-swap'),
+        'first picture: a plain set (homeIn fades the whole layer in)');
+    } finally {
+      global.setTimeout = realSet;
+      global.clearTimeout = realClear;
+    }
+  }
+  const sync = bjs.slice(bjs.indexOf('  function syncHome() {'), bjs.indexOf('  function homeSnapshot()'));
+  ok(/swapHomePicture\(clearImgEl, [^\n]+, home\.on && !reducedMotion\(\)\);/.test(sync),
+    'syncHome cross-fades only while the Home is on and motion is not reduced', sync.slice(0, 600));
+  const outSrc = bjs.slice(bjs.indexOf('  function homeOut() {'), bjs.indexOf('  function syncHome() {'));
+  ok(/endHomeSwap\(\)/.test(outSrc), 'homeOut ends a running swap (no under-layer left behind)');
+  ok(/\.bg-clear > \.bg-clear-img\[data-swap\] \{ animation: bg-home-swap 280ms var\(--ease\) backwards; \}/.test(bcss) &&
+     /@keyframes bg-home-swap \{ from \{ opacity: 0; \} \}/.test(bcss),
+    'backdrop.css: the new picture fades in 280ms with --ease, opacity only (a transform would undo the lined translate), backwards');
+  ok(/\.bg-clear > \.bg-clear-img,\s*\.bg-clear > \.bg-clear-under \{/.test(bcss) && /\.bg-clear > \.bg-clear-img\[data-lined\],\s*\.bg-clear > \.bg-clear-under\[data-lined\] \{/.test(bcss),
+    'backdrop.css: the under-layer is placed by the same rules as the picture');
+  const rm = bcss.slice(bcss.indexOf('@media (prefers-reduced-motion: reduce)'));
+  ok(/\.bg-clear > \.bg-clear-img\[data-swap\]/.test(rm), 'backdrop.css: reduced motion, no swap animation');
 } catch (e) {
   fail++;
   fails.push('HARNESS ERROR ' + (e && e.stack || e));

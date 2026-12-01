@@ -161,6 +161,10 @@
   var LOOK_RENDER_MS = 150;
   var DESK_WAIT_MS = 5000;
   var CACHE_MAX = 2;
+  /* A new picture while the Home is up fades in over the old one for
+     backdrop.css bg-home-swap's 280ms; the old one's under-layer is taken
+     away when that ends, or at the latest after twice that. */
+  var HOME_SWAP_MS = 280;
 
   /* Plain node (backdrop-harness.js) loads this file for its pure rules
      alone: no document, so nothing else runs. */
@@ -168,7 +172,8 @@
     if (typeof module === 'object' && module && module.exports) {
       module.exports = { homeReason: homeReason, washFrom: washFrom, paintWashFrom: paintWashFrom, islandsWash: islandsWash,
                          ISLANDS_V2: ISLANDS_V2, deskForWashFrom: deskForWashFrom,
-                         normGlass: normGlass, paintGlass: paintGlass, SEED_GLASS: SEED_GLASS, BITMAP_BLUR_PX: BITMAP_BLUR_PX };
+                         normGlass: normGlass, paintGlass: paintGlass, SEED_GLASS: SEED_GLASS, BITMAP_BLUR_PX: BITMAP_BLUR_PX,
+                         swapHomePicture: swapHomePicture };
     }
     return;
   }
@@ -651,7 +656,8 @@
    * when it cannot be decoded, the small bitmap stays up and home.reason
    * says why.
    * Only opacity / transform animate, once when the picture first lands or
-   * goes; nothing runs at rest.
+   * goes, and opacity alone when a new picture replaces the one up
+   * (swapHomePicture); nothing runs at rest.
    */
   var clearEl = layer ? layer.querySelector('.bg-clear') : null;
   var clearImgEl = clearEl ? clearEl.querySelector('.bg-clear-img') : null;
@@ -659,6 +665,7 @@
   var home = { on: false, url: null, reason: 'the picture is still being prepared' };
   var homeSeq = 0;
   var homeOutTimer = 0;
+  var homeSwap = null;           // a running cross-fade (swapHomePicture), or null
 
   /**
    * Pure: why the unblurred picture cannot show, or null when it should.
@@ -694,12 +701,81 @@
       st.transform = moving
         ? 'translate3d(' + round2(o.x) + 'px, ' + round2(o.y) + 'px, 0)'
         : 'translate(' + round2(o.x) + 'px, ' + round2(o.y) + 'px)';
+      // The old picture under a cross-fade moves with the window too: same
+      // monitor offset, its own (old) box.
+      var under = homeSwap && homeSwap.under;
+      if (under && under.hasAttribute('data-lined')) {
+        if (moving) under.setAttribute('data-moving', '');
+        else under.removeAttribute('data-moving');
+        under.style.transform = st.transform;
+      }
     } else {
       clearImgEl.removeAttribute('data-lined');
       clearImgEl.removeAttribute('data-moving');
       st.width = '';
       st.height = '';
       st.transform = '';
+    }
+  }
+
+  /**
+   * Put picture bg (a CSS url()) on the sharp layer imgEl. A plain set
+   * when nothing is up yet (homeIn's bg-home-in fades the whole layer in)
+   * or when fade is false (the Home is off, or reduced motion). Otherwise
+   * the OLD picture stays on an under-layer, a copy of imgEl with its
+   * inline box (lined up: the monitor-sized width/height and translate),
+   * inserted right under it, and the new picture fades in over it
+   * (backdrop.css [data-swap], opacity only: an animated transform would
+   * replace the lined layer's inline translate). The under-layer is
+   * .bg-clear-under, not a second .bg-clear-img, so whatever finds the
+   * picture by that class (frost.js) still finds the new one. It goes when
+   * the fade ends or is cancelled (the layer hidden mid-fade), or after
+   * 2 x HOME_SWAP_MS at the latest, and data-swap with it: nothing is left
+   * animating or filling at rest. Returns { under, end } while it runs
+   * (under is null once ended), or null for a plain set. Touches only
+   * imgEl and its parent, so backdrop-harness.js runs it over a fake.
+   */
+  function swapHomePicture(imgEl, bg, fade) {
+    var old = imgEl.style.backgroundImage;
+    var parent = imgEl.parentNode;
+    if (!fade || !old || old === bg || !parent) {
+      imgEl.style.backgroundImage = bg;
+      return null;
+    }
+    var under = imgEl.cloneNode(false);
+    under.className = 'bg-clear-under';
+    under.removeAttribute('data-swap');
+    parent.insertBefore(under, imgEl);
+    imgEl.style.backgroundImage = bg;
+    imgEl.setAttribute('data-swap', '');
+    var swap = { under: under, end: end };
+    var timer = setTimeout(end, HOME_SWAP_MS * 2);
+    function onEvent(e) { if (!e || e.target === imgEl) end(); }
+    function end() {
+      if (!swap.under) return;
+      swap.under = null;
+      clearTimeout(timer);
+      imgEl.removeEventListener('animationend', onEvent);
+      imgEl.removeEventListener('animationcancel', onEvent);
+      imgEl.removeAttribute('data-swap');
+      if (under.parentNode) under.parentNode.removeChild(under);
+    }
+    imgEl.addEventListener('animationend', onEvent);
+    imgEl.addEventListener('animationcancel', onEvent);
+    return swap;
+  }
+
+  /** End a running cross-fade now (the old picture's under-layer goes). */
+  function endHomeSwap() {
+    if (homeSwap) homeSwap.end();
+    homeSwap = null;
+  }
+
+  function reducedMotion() {
+    try {
+      return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (err) {
+      return false;
     }
   }
 
@@ -716,6 +792,7 @@
   function homeOut() {
     if (!home.on) return;
     home.on = false;
+    endHomeSwap();
     if (document.body) document.body.removeAttribute('data-bg-home');
     clearEl.setAttribute('data-on', 'out');
     window.clearTimeout(homeOutTimer);
@@ -744,7 +821,12 @@
     var decoded = typeof img.decode === 'function' ? img.decode() : Promise.resolve();
     decoded.then(function () {
       if (my !== homeSeq) return;
-      clearImgEl.style.backgroundImage = 'url("' + String(url).replace(/["\\\n\r]/g, encodeURIComponent) + '")';
+      // A swap still running (a third picture mid-fade): end it, and let
+      // the style settle so the new fade starts from 0 again.
+      if (homeSwap && homeSwap.under) { endHomeSwap(); void clearImgEl.offsetWidth; }
+      // Home on: the new picture fades in over the old one; first show,
+      // or reduced motion: a plain set.
+      homeSwap = swapHomePicture(clearImgEl, 'url("' + String(url).replace(/["\\\n\r]/g, encodeURIComponent) + '")', home.on && !reducedMotion());
       home.url = url;
       homeIn();
     }, function (err) {
