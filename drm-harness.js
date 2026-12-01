@@ -254,10 +254,11 @@ function make(extraOpts) {
   eq('test override: CDM ready but unsigned still goes to Edge, with the reason', [t.m.route('https://www.disneyplus.com/video/1').edge, /isn.t signed for streaming/.test(t.m.route('https://www.disneyplus.com/video/1').reason)], [true, true]);
   // the overrides are inert outside --test-profile (a live Quartz routes by its real CDM and signature)
   const TOV = { QUARTZ_TEST_CDM: 'ready', QUARTZ_TEST_VMP: 'signed' };
-  eq('testOverrides: none without --test-profile', DrmMain.testOverrides(['electron.exe', '.'], TOV), { cdmOverride: '', vmpOverride: '' });
-  eq('testOverrides: none for a look-alike flag', DrmMain.testOverrides(['electron.exe', '.', '--test-profile=1', '--profile-name=x'], TOV), { cdmOverride: '', vmpOverride: '' });
-  eq('testOverrides: --test-profile passes them on', DrmMain.testOverrides(['electron.exe', '.', '--test-profile'], TOV), { cdmOverride: 'ready', vmpOverride: 'signed' });
-  eq('testOverrides: unknown values are ignored', DrmMain.testOverrides(['electron.exe', '.', '--test-profile'], { QUARTZ_TEST_CDM: 'yes', QUARTZ_TEST_VMP: 'evs' }), { cdmOverride: '', vmpOverride: '' });
+  eq('testOverrides: none without --test-profile', DrmMain.testOverrides(['electron.exe', '.'], Object.assign({ QUARTZ_TEST_NO_DRM_WATCH: '1' }, TOV)), { cdmOverride: '', vmpOverride: '', noWatch: false });
+  eq('testOverrides: none for a look-alike flag', DrmMain.testOverrides(['electron.exe', '.', '--test-profile=1', '--profile-name=x'], Object.assign({ QUARTZ_TEST_NO_DRM_WATCH: '1' }, TOV)), { cdmOverride: '', vmpOverride: '', noWatch: false });
+  eq('testOverrides: --test-profile passes them on', DrmMain.testOverrides(['electron.exe', '.', '--test-profile'], TOV), { cdmOverride: 'ready', vmpOverride: 'signed', noWatch: false });
+  eq('testOverrides: unknown values are ignored', DrmMain.testOverrides(['electron.exe', '.', '--test-profile'], { QUARTZ_TEST_CDM: 'yes', QUARTZ_TEST_VMP: 'evs', QUARTZ_TEST_NO_DRM_WATCH: 'yes' }), { cdmOverride: '', vmpOverride: '', noWatch: false });
+  eq('testOverrides: --test-profile with QUARTZ_TEST_NO_DRM_WATCH=1 runs without the page watcher', DrmMain.testOverrides(['electron.exe', '.', '--test-profile'], { QUARTZ_TEST_NO_DRM_WATCH: '1' }), { cdmOverride: '', vmpOverride: '', noWatch: true });
   eq('main.js takes its overrides from testOverrides only', (() => { const src = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8'); return [/drmModule\.testOverrides\(process\.argv, process\.env\)/.test(src), /cdmOverride\s*:/.test(src), /vmpOverride\s*:/.test(src)]; })(), [true, false, false]);
   // the person's rule wins on a build that can play
   t = make(Object.assign({ electron: CL, vmpOverride: 'signed' }));
