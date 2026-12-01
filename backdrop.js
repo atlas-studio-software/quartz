@@ -2040,6 +2040,16 @@
     refresh: function () { return render(true); },
     recopyWallpaper: recopyWallpaper,
     stillKey: stillKey,
+    /* The Home's islands (app.js pushFrostToTab, frost.js healed): where the picture is laid when it is
+       lined up with the monitor, in window px: the monitor's box (its top-left relative to this window,
+       its size), from the window's place, not from a measured element. null = not lined up: the
+       picture covers the whole window. Past the monitor's edge the chrome shows bare ground, and the
+       Home must not heal its copy over it. */
+    linedBox: function () {
+      if (!shown || !shown.lined || !placeNow || !shown.layout) return null;
+      var o = monitorOffset(placeNow);
+      return { left: o.x, top: o.y, width: shown.layout.monW, height: shown.layout.monH };
+    },
     /* toprow.js (top bar hints for Mantle): which picture is on the layer
        and how it maps onto the window. shown = a blurred bitmap is on
        .bg-photo; srcKey 'desktop|<stillUrl>' when it is Mantle's still,

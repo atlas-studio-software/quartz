@@ -236,6 +236,7 @@
   var rev = 0;
   var pending = false;
   var pictureBox = null;                         // guest: the picture's box, or null = cover on the page
+  var guestPaint = null;                         // guest: lined up, the monitor's box (where the chrome lays it); null = the whole window
   var healLoggedAt = -Infinity, healLogged = {}, healKeys = 0;   // guest: the heal's log lines (healed)
   var guestDim = null;
   var guestShade = { top: 0, on: false };        // guest: the chrome's top shade (start in page px, shown)
@@ -380,6 +381,8 @@
     }
     if (typeof p.held === 'boolean') guestHeld = p.held;
     if (typeof p.sharp === 'boolean') guestSharp = p.sharp;
+    // lined up, where the chrome lays its picture (the monitor's box) in this page's px; null = the whole window
+    if (p.paint !== undefined) guestPaint = boxOrNull(p.paint);
     // where the chrome's picture sits, in this page's px (null = cover on the page)
     if (p.box !== undefined) setPictureBox(p.box);
     if (p.light === undefined && p.soft === undefined) { queue(); groundMaybeChanged(); return { ok: true, reason: 'the wash only' }; }
@@ -410,9 +413,13 @@
 
   /** The Home guest: where the picture sits ({left, top, width, height}), or null = cover on the page. */
   function setPictureBox(box) {
-    var ok = box && isFinite(box.left) && isFinite(box.top) && box.width > 0 && box.height > 0;
-    pictureBox = ok ? { left: box.left, top: box.top, width: box.width, height: box.height } : null;
+    pictureBox = boxOrNull(box);
     queue();
+  }
+
+  function boxOrNull(box) {
+    var ok = box && isFinite(box.left) && isFinite(box.top) && box.width > 0 && box.height > 0 && isFinite(box.width) && isFinite(box.height);
+    return ok ? { left: box.left, top: box.top, width: box.width, height: box.height } : null;
   }
 
   function dimNow() {
@@ -474,26 +481,41 @@
      the page, and the page says so in one newtab:frost-heal line (numbers only) that the chrome writes
      to quartz.log. A box whose copy covers the page is kept as it is, so a lined-up picture is never
      dropped. At most one line per distinct box and page size, one per HEAL_LOG_MS, HEAL_KEYS_MAX boxes.
-     Only the islands' placing heals: samplesAt (the Home clock's ink) reads the box as told. */
+     Only the islands' placing heals: samplesAt (the Home clock's ink) reads the box as told.
+     Lined up with the monitor, the chrome also sends where it lays the picture (guestPaint: the monitor's
+     box, from the window's place, not the measured box). Past the monitor's edge the chrome shows bare
+     ground, so only the part of the page inside that box must be covered, and a heal takes the picture
+     covering that box (where the chrome lays it) instead of the page. Not lined up, the whole page. */
   var HEAL_SLACK = 1;
   var HEAL_LOG_MS = 60 * 1000;
   var HEAL_KEYS_MAX = 100;
   var HEAL_REASON = 'the picture box the chrome gave leaves part of this page uncovered, so the panels show the picture covering the page';
+  var HEAL_REASON_LINED = 'the picture box the chrome gave leaves part of this page uncovered where the window shows its picture lined up with the monitor, so the panels show the picture where the window lays it';
 
-  function coversView(geo, vw, vh) {
-    return geo.ox <= HEAL_SLACK && geo.oy <= HEAL_SLACK && geo.ox + geo.cw >= vw - HEAL_SLACK && geo.oy + geo.ch >= vh - HEAL_SLACK;
+  /** Does geo's copy cover need ({l, t, r, b}, page px)? */
+  function coversRect(geo, need) {
+    return geo.ox <= need.l + HEAL_SLACK && geo.oy <= need.t + HEAL_SLACK && geo.ox + geo.cw >= need.r - HEAL_SLACK && geo.oy + geo.ch >= need.b - HEAL_SLACK;
   }
 
   function tenth(v) { return Math.round(v * 10) / 10; }
 
-  /** The guest: geo, or the page's own cover when geo (from the chrome's box) leaves part of the page bare. */
+  /** The guest: geo, or (when geo, from the chrome's box, leaves part of the page bare where the chrome
+      shows its picture) the picture covering the monitor's box when lined up, else the page's own cover. */
   function healed(geo) {
     if (chromeMode || !geo || !pictureBox) { st.heal = ''; return geo; }
     var vw = window.innerWidth, vh = window.innerHeight;
-    if (!(vw > 0) || !(vh > 0) || coversView(geo, vw, vh)) { st.heal = ''; return geo; }
-    var page = coverGeometry({ left: 0, top: 0, width: vw, height: vh }, img.w, img.h);
+    if (!(vw > 0) || !(vh > 0)) { st.heal = ''; return geo; }
+    var need = { l: 0, t: 0, r: vw, b: vh };
+    if (guestPaint) {
+      need = { l: Math.max(0, guestPaint.left), t: Math.max(0, guestPaint.top),
+               r: Math.min(vw, guestPaint.left + guestPaint.width), b: Math.min(vh, guestPaint.top + guestPaint.height) };
+      // the page lies wholly past the monitor's edge: the chrome shows no picture behind it, nothing to cover
+      if (need.r - need.l <= HEAL_SLACK || need.b - need.t <= HEAL_SLACK) { st.heal = ''; return geo; }
+    }
+    if (coversRect(geo, need)) { st.heal = ''; return geo; }
+    var page = coverGeometry(guestPaint || { left: 0, top: 0, width: vw, height: vh }, img.w, img.h);
     if (!page) return geo;
-    st.heal = HEAL_REASON;
+    st.heal = guestPaint ? HEAL_REASON_LINED : HEAL_REASON;
     st.heals++;
     var box = [tenth(pictureBox.left), tenth(pictureBox.top), tenth(pictureBox.width), tenth(pictureBox.height)];
     var key = box.join(',') + '|' + vw + 'x' + vh;

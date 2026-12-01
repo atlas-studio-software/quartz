@@ -768,7 +768,15 @@ function pushFrostToTab(tab) {
   // (backdrop.js homeIn, body[data-bg-home]), so the Home can tell a picture fading in with that
   // layer (bg-home-in, 280 ms) from one swapped onto it with no fade of its own.
   const sharp = !!(document.body && document.body.hasAttribute('data-bg-home'));
-  const small = { dim: p.dim, check: p.check, washRgb: p.washRgb, box, shade: frostShadeFor(vr), held: glassHeld, sharp };
+  // paint: lined up with the monitor, the monitor's box in the guest's px (backdrop.js linedBox, from the
+  // window's place, not the measured box above); null = the picture covers the whole window. The Home
+  // heals only a copy that leaves part of this (within the page) bare (frost.js healed).
+  const lb = window.Backdrop && typeof window.Backdrop.linedBox === 'function' ? window.Backdrop.linedBox() : null;
+  const paint = lb && lb.width > 0 && lb.height > 0 ? {
+    left: Math.round((lb.left - vr.left) * 10) / 10, top: Math.round((lb.top - vr.top) * 10) / 10,
+    width: Math.round(lb.width * 10) / 10, height: Math.round(lb.height * 10) / 10,
+  } : null;
+  const small = { dim: p.dim, check: p.check, washRgb: p.washRgb, box, paint, shade: frostShadeFor(vr), held: glassHeld, sharp };
   const full = !pushUnchanged(tab, 'frost-rev', String(p.rev));
   const geo = JSON.stringify(small);
   if (!full && pushUnchanged(tab, 'frost-geo', geo)) return;

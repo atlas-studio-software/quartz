@@ -6,6 +6,9 @@
 //     Frost.state() says why, and the page writes ONE newtab:frost-heal line, numbers only;
 //   - the line's rate limit: one per distinct box and page size, at most one per minute;
 //   - the chrome never heals; the clock's samples (samplesAt) still read the box as told;
+//   - lined up with the monitor (the chrome sends paint, the monitor's box): only the page inside it must be
+//     covered (past the edge the chrome shows bare ground: no heal), and a wrong box heals to the picture
+//     where the chrome lays it; paint null = the whole page, as before;
 //   - app.js checks the line (numbers only) and log.js writes it in words, at most 20 per run.
 //   node tests/frost-heal-test.js     -> "frost-heal: N passed, M failed"
 'use strict';
@@ -119,6 +122,47 @@ const push = async (page, box) => { page.ctx.__applyFrost({ dim: 0.2, check: tru
     const page = await open(true);
     page.Frost.refresh(); await page.settle(); page.flush();
     check(page.Frost.state().heal === '' && page.Frost.state().heals === 0 && page.heals().length === 0, 'the chrome: no heal, no line', page.Frost.state());
+  }
+
+  // ---- 6. lined up with the monitor: the chrome says where it lays the picture (paint) ----
+  {
+    // the Home at 0,100 in a 1913 x 1047 window whose content sits at 400,200 on a 1920 x 1080 monitor:
+    // the monitor's box in the Home's px, the picture lined up to it; the chrome shows bare ground past x 1520, y 780
+    const PAST = { left: -400, top: -300, width: 1920, height: 1080 };
+    const INSIDE = { left: -100, top: -180, width: 2560, height: 1440 };   // a bigger monitor: it covers the page
+    const pushP = async (page, box, paint) => { page.ctx.__applyFrost({ dim: 0.2, check: true, washRgb: '9 10 11', box, paint }); await page.settle(); page.flush(); };
+    const page = await open(false, GOOD);
+    await pushP(page, PAST, PAST);
+    const n = right(page), p = coverOf(PAST);
+    check(page.Frost.state().heal === '' && page.heals().length === 0, 'lined, past the monitor\'s edge: the chrome\'s own box is kept, no heal (the bare ground the chrome shows stays bare)', page.Frost.state());
+    check(n.style.getPropertyValue('--fx') === (p.ox - 1500).toFixed(1) + 'px' && n.style.getPropertyValue('--fy') === (p.oy - 300).toFixed(1) + 'px',
+      'lined, past the edge: the copy sits where the box says', [n.style.getPropertyValue('--fx'), n.style.getPropertyValue('--fy')]);
+
+    await pushP(page, STALE, INSIDE);
+    const s = page.Frost.state(), i = coverOf(INSIDE);
+    check(/leaves part of this page uncovered where the window shows its picture lined up/.test(s.heal), 'lined, a wrong box: it heals, and says why', s.heal);
+    for (const x of page.panels.filter((y) => y._classes.has('frost'))) {
+      const r = x.getBoundingClientRect();
+      check(x.style.getPropertyValue('--fx') === (i.ox - r.left).toFixed(1) + 'px' && x.style.getPropertyValue('--fy') === (i.oy - r.top).toFixed(1) + 'px',
+        'lined, healed: ' + x.name + ' takes the picture where the chrome lays it (the monitor\'s box)', [x.style.getPropertyValue('--fx'), x.style.getPropertyValue('--fy')]);
+    }
+    check(page.heals().length === 1, 'lined, healed: its one line', page.heals());
+
+    // its copy (cover, 2115 px wide) ends at x 1357, short of the monitor's edge at 1520
+    await pushP(page, { left: 0, top: -100, width: 600, height: 1047 }, PAST);
+    check(/lined up/.test(page.Frost.state().heal), 'lined past the edge, a box that leaves the monitor\'s part of the page bare: it heals', page.Frost.state().heal);
+    await pushP(page, STALE, { left: 2000, top: 0, width: 400, height: 400 });
+    check(page.Frost.state().heal === '', 'the page lies wholly past the monitor\'s edge: nothing to cover, no heal', page.Frost.state().heal);
+    await pushP(page, STALE, null);
+    check(/leaves part of this page uncovered, so the panels show the picture covering the page/.test(page.Frost.state().heal) && n.style.getPropertyValue('--fx') === (-1500).toFixed(1) + 'px',
+      'not lined (paint null) again: the whole page must be covered, the page\'s own cover', [page.Frost.state().heal, n.style.getPropertyValue('--fx')]);
+    await pushP(page, PAST, { left: 'x', top: 0, width: 10, height: 10 });
+    check(/covering the page/.test(page.Frost.state().heal), 'a paint that is not a box counts as none (the whole page)', page.Frost.state().heal);
+
+    const app = read('app.js'), bd = read('backdrop.js');
+    check(/const lb = window\.Backdrop && typeof window\.Backdrop\.linedBox === 'function' \? window\.Backdrop\.linedBox\(\) : null;/.test(app)
+      && /const small = \{ dim: p\.dim, check: p\.check, washRgb: p\.washRgb, box, paint, /.test(app), 'app.js sends paint (the lined box) with the box');
+    check(/linedBox: function \(\) \{\n\s+if \(!shown \|\| !shown\.lined \|\| !placeNow \|\| !shown\.layout\) return null;\n\s+var o = monitorOffset\(placeNow\);/.test(bd), 'backdrop.js: the lined box comes from the window\'s place, null when not lined');
   }
 
   // ---- 5. app.js: the line is checked (numbers only) and goes to the log ----
