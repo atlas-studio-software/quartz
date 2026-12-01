@@ -24,6 +24,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** p, or a rejection after ms (a hidden window's capturePage can wait for ever). */
 const within = (p, ms, what) => Promise.race([p, sleep(ms).then(() => { throw new Error(what + ' gave no answer in ' + ms + ' ms'); })]);
 
+// One window per site, destroyed after it: without this Electron quits the app when the first one closes.
+app.on('window-all-closed', () => {});
+
 app.whenReady().then(async () => {
   console.log('[control] electron ' + process.versions.electron + ' chrome ' + process.versions.chrome + ' ua ' + app.userAgentFallback);
   const results = [];
