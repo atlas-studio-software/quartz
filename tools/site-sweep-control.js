@@ -21,6 +21,8 @@ app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'site-sweep-contro
 // Chrome's User-Agent: the stock one with this app's and Electron's tokens taken out (as Quartz does).
 app.userAgentFallback = String(app.userAgentFallback).replace(/\s(Electron|site-sweep-control)\/\S+/g, '').replace(/\s\S+\/\d+\.\d+\.\d+(?=\sChrome\/)/, '');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** p, or a rejection after ms (a hidden window's capturePage can wait for ever). */
+const within = (p, ms, what) => Promise.race([p, sleep(ms).then(() => { throw new Error(what + ' gave no answer in ' + ms + ' ms'); })]);
 
 app.whenReady().then(async () => {
   console.log('[control] electron ' + process.versions.electron + ' chrome ' + process.versions.chrome + ' ua ' + app.userAgentFallback);
@@ -41,14 +43,22 @@ app.whenReady().then(async () => {
         else if (method === 'Network.responseReceived' && p.type === 'Document' && docIds.has(p.requestId)) { rec.status = p.response.status; rec.mainUrl = p.response.url; }
         else if (method === 'Network.loadingFailed') rec.failed.push((p.type || '?') + ' ' + (p.blockedReason ? 'blocked:' + p.blockedReason : p.corsErrorStatus ? 'cors:' + p.corsErrorStatus.corsError : p.errorText) + (p.canceled ? ' (canceled)' : ''));
       });
-      for (const d of ['Runtime.enable', 'Log.enable', 'Network.enable', 'Page.enable']) await wc.debugger.sendCommand(d);
+      for (const d of ['Runtime.enable', 'Log.enable', 'Network.enable', 'Page.enable']) await within(wc.debugger.sendCommand(d), 5000, d);
       wc.loadURL(url).catch((e) => { rec.loadError = String(e.message || e).slice(0, 200); });
       await sleep(WAIT);
-      try { rec.probe = await wc.executeJavaScript(PROBE, true); } catch (e) { rec.probeError = String(e.message || e).slice(0, 200); }
-      try { const img = await wc.capturePage(); fs.writeFileSync(path.join(OUT, name + '.png'), img.toPNG()); rec.png = name + '.png'; } catch (e) { rec.pngError = String(e.message || e); }
+      try { rec.probe = await within(wc.executeJavaScript(PROBE, true), 10000, 'the probe'); } catch (e) { rec.probeError = String(e.message || e).slice(0, 200); }
+      try {
+        const shot = await within(wc.debugger.sendCommand('Page.captureScreenshot', { format: 'png' }), 10000, 'captureScreenshot');
+        fs.mkdirSync(OUT, { recursive: true });
+        fs.writeFileSync(path.join(OUT, name + '.png'), Buffer.from(shot.data, 'base64'));
+        rec.png = name + '.png';
+      } catch (e) { rec.pngError = String(e.message || e); }
     } catch (e) { rec.error = String(e.message || e).slice(0, 300); }
+    try { wc.debugger.detach(); } catch (e) { /* gone */ }
     try { win.destroy(); } catch (e) { /* gone */ }
     results.push(rec);
+    fs.mkdirSync(OUT, { recursive: true });
+    fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(results, null, 1));   // so far, in case a later site hangs
     console.log('[control] ' + name + ' status ' + rec.status + ' title ' + JSON.stringify(rec.probe && rec.probe.title));
   }
   fs.mkdirSync(OUT, { recursive: true });

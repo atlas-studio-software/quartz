@@ -79,9 +79,9 @@ async function quartzPass(pass, launch, check, say) {
   say(pass + ': ad blocker ' + JSON.stringify(ab));
   check(pass === 'off' ? ab && ab.enabled === false : ab && ab.enabled === true, pass + ': the ad blocker is ' + (pass === 'off' ? 'off' : 'on'), ab);
   const results = [];
-  for (const url of LIST) {
+  const visit = async (url, tag) => {
     const name = siteName(url);
-    const rec = { site: name, url, pass };
+    const rec = { site: name, url, pass: tag };
     let g = null;
     try {
       const id = await c.ev("(() => { const t = createTab('about:blank'); return (t && t.id) || getActiveTab().id; })()");
@@ -99,7 +99,8 @@ async function quartzPass(pass, launch, check, say) {
       await sleep(WAIT);
       Object.assign(rec, r);
       try { rec.probe = await g.ev(PROBE); } catch (e) { rec.probeError = e.message.slice(0, 200); }
-      try { await g.shot(path.join(dir, name + '.png')); rec.png = name + '.png'; } catch (e) { rec.pngError = e.message; }
+      const png = name + (tag === pass ? '' : '-' + tag) + '.png';
+      try { await g.shot(path.join(dir, png)); rec.png = png; } catch (e) { rec.pngError = e.message; }
       g.close();
       await c.ev('closeTab(' + id + '), 1').catch(() => 0);
     } catch (e) {
@@ -109,10 +110,26 @@ async function quartzPass(pass, launch, check, say) {
     const v = verdict(rec);
     rec.ok = v.ok; rec.why = v.why;
     results.push(rec);
-    say(pass + ' ' + name + ': ' + (v.ok ? 'ok' : 'NOT OK (' + v.why.join('; ') + ')') + ' status ' + rec.status + ' title ' + JSON.stringify(rec.probe && rec.probe.title) +
-      ' errors ' + (rec.errors ? rec.errors.length : '?') + ' failed ' + (rec.failed ? rec.failed.length : '?') + (rec.error ? ' ERROR ' + rec.error : ''));
-    check(v.ok, pass + ' ' + name + ' loads', v.why.join('; '));
+    say(tag + ' ' + name + ': ' + (v.ok ? 'ok' : 'NOT OK (' + v.why.join('; ') + ')') + ' status ' + rec.status + ' title ' + JSON.stringify(rec.probe && rec.probe.title) +
+      ' errors ' + (rec.errors ? rec.errors.length : '?') + ' failed ' + (rec.failed ? rec.failed.length : '?') + (rec.error ? ' ERROR ' + rec.error : '') +
+      (rec.probe && rec.probe.hidden && rec.probe.hidden.length ? ' hidden ' + JSON.stringify(rec.probe.hidden.slice(0, 4)) : ''));
+    if (tag === pass) check(v.ok, pass + ' ' + name + ' loads', v.why.join('; '));
     await sleep(500);
+    return rec;
+  };
+  for (const url of LIST) await visit(url, pass);
+  // The ad blocker on: every site that did not load is tried again in the SAME session with only that site on the
+  // ad blocker's allowlist (its two exception rules, main.js allowRulesFor), so a difference is the blocker's alone.
+  if (pass === 'on') {
+    for (const rec of results.filter((r) => r.pass === 'on' && !r.ok)) {
+      const host = new URL(rec.url).hostname.replace(/^www\./, '');
+      await c.ev('window.api.adblock.allowHost(' + JSON.stringify(host) + ', true), 1');
+      await sleep(800);
+      const again = await visit(rec.url, 'on-allowed');
+      say('on ' + rec.site + ' with the site allowlisted: ' + (again.ok ? 'ok' : 'still NOT OK'));
+      await c.ev('window.api.adblock.allowHost(' + JSON.stringify(host) + ', false), 1');
+      await sleep(500);
+    }
   }
   fs.writeFileSync(path.join(dir, 'results.json'), JSON.stringify(results, null, 1));
   await q.quit();
@@ -145,12 +162,33 @@ function controlPass(check, say) {
   });
 }
 
+/** --passes=rules: the ad blocker's own rules for each site's host (tools/site-sweep-adblock.js, Electron as node). */
+function rulesPass(check, say) {
+  return new Promise((resolve) => {
+    const hosts = LIST.map((u) => new URL(u).hostname);
+    const child = spawn(ELECTRON, [path.join(APP, 'tools', 'site-sweep-adblock.js'), ...hosts], { cwd: APP, stdio: ['ignore', 'pipe', 'pipe'], env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: '1' }) });
+    let buf = '';
+    child.stdout.on('data', (d) => { buf += d; });
+    child.stderr.on('data', (d) => { buf += d; });
+    const t = setTimeout(() => { try { child.kill(); } catch (e) { /* gone */ } }, 180000);
+    child.on('exit', () => {
+      clearTimeout(t);
+      fs.mkdirSync(OUT, { recursive: true });
+      fs.writeFileSync(path.join(OUT, 'adblock-rules.txt'), buf);
+      for (const l of buf.split('\n')) if (/^\[adblock\] [^ ]+: \d+ scriptlet|^\[adblock\] (done|failed)/.test(l)) say(l.trim());
+      check(/\[adblock\] done/.test(buf), 'rules: the engine answered for every host', buf.slice(-300));
+      resolve();
+    });
+  });
+}
+
 module.exports = { recorder, SITES };
 if (require.main === module) {
   run('site-sweep', async ({ check, launch, say }) => {
     fs.mkdirSync(OUT, { recursive: true });
     for (const pass of PASSES) {
       if (pass === 'control') await controlPass(check, say);
+      else if (pass === 'rules') await rulesPass(check, say);
       else await quartzPass(pass, launch, check, say);
     }
   });

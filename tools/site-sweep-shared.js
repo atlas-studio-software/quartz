@@ -16,6 +16,12 @@ const PROBE = `(async () => {
     sw: 'serviceWorker' in navigator, pkc: typeof window.PublicKeyCredential,
     cookieEnabled: navigator.cookieEnabled, plugins: navigator.plugins ? navigator.plugins.length : null,
     langs: navigator.languages, text: text.slice(0, 400), textLen: text.length,
+    // what is hidden near the top of the page (an ad blocker's cosmetic CSS shows up here)
+    hidden: [...document.querySelectorAll('body > *, body > * > *, body > * > * > *')].slice(0, 300).filter((e) => {
+      const s = getComputedStyle(e); return s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0';
+    }).slice(0, 12).map((e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (typeof e.className === 'string' && e.className ? '.' + e.className.trim().split(/\\s+/).slice(0, 3).join('.') : '') +
+      ' [' + getComputedStyle(e).display + '/' + getComputedStyle(e).visibility + '/' + getComputedStyle(e).opacity + ']'),
+    elements: document.getElementsByTagName('*').length,
   };
 })()`;
 
