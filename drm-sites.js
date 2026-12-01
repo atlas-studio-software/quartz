@@ -146,24 +146,54 @@
    * @param {Array} [extraWatch] test-only watch-only rows, same shape
    */
   function watchesUrl(urls, extra, extraWatch) {
-    var list = Array.isArray(urls) ? urls : [urls];
-    var only = Array.isArray(extraWatch) && extraWatch.length ? WATCH_ONLY.concat(extraWatch) : WATCH_ONLY;
-    for (var i = 0; i < list.length && i < 4; i++) {
-      if (siteForUrl(list[i], extra)) return true;
-      if (matchRows(list[i], only)) return true;
-    }
-    return false;
+    return watchesByRules(watchRules(extra, extraWatch), urls);
   }
 
-  function matchRows(url, rows) {
-    var u = parseWebUrl(url);
-    if (!u) return false;
-    var full = String(u.hostname).toLowerCase().replace(/\.$/, '');
-    var host = bareHost(full);
+  /**
+   * The lists above as plain data for drm-preload.js, which main hands to every guest at creation
+   * (drm-main.js preloadArg, a webPreferences.additionalArguments entry): a sandboxed preload can't
+   * load this file. JSON-safe: host suffixes, exact hosts, and the Prime Video path rule's sources.
+   */
+  function watchRules(extra, extraWatch) {
+    var rows = SITES.concat(WATCH_ONLY, Array.isArray(extra) ? extra : [], Array.isArray(extraWatch) ? extraWatch : []);
+    var out = { v: 1, hosts: [], exact: [], amazonHost: '', amazonPath: '', amazonPathFlags: '' };
     for (var i = 0; i < rows.length; i++) {
-      var s = rows[i], j;
-      for (j = 0; s.hosts && j < s.hosts.length; j++) if (hostMatches(host, s.hosts[j])) return true;
-      for (j = 0; s.exact && j < s.exact.length; j++) if (host === s.exact[j] || full === s.exact[j]) return true;
+      var r = rows[i] || {};
+      if (Array.isArray(r.hosts)) out.hosts = out.hosts.concat(r.hosts.map(String));
+      if (Array.isArray(r.exact)) out.exact = out.exact.concat(r.exact.map(String));
+      if (r.amazonVideo) { out.amazonHost = AMAZON_HOST.source; out.amazonPath = AMAZON_VIDEO_PATH.source; out.amazonPathFlags = AMAZON_VIDEO_PATH.flags; }
+    }
+    return out;
+  }
+
+  /*
+   * The matcher over watchRules() data. drm-preload.js carries a byte-for-byte copy of this
+   * function (it can't load this file); tests/drm-watch-scope-test.js fails if the two differ.
+   * Self-contained: no closure over this file.
+   */
+  function watchesByRules(rules, urls) {
+    if (!rules || !Array.isArray(rules.hosts) || !Array.isArray(rules.exact)) return false;
+    var list = Array.isArray(urls) ? urls : [urls];
+    var ah = rules.amazonHost ? new RegExp(rules.amazonHost) : null;
+    var ap = rules.amazonPath ? new RegExp(rules.amazonPath, rules.amazonPathFlags || '') : null;
+    for (var i = 0; i < list.length && i < 4; i++) {
+      var url = list[i];
+      if (typeof url !== 'string' || !url || url.length > 8192) continue;
+      var u;
+      try { u = new URL(url); } catch (err) { continue; }
+      if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname) continue;
+      var full = String(u.hostname).toLowerCase().replace(/\.$/, '');
+      var host = full.indexOf('www.') === 0 ? full.slice(4) : full;
+      var j, s;
+      for (j = 0; j < rules.hosts.length; j++) {
+        s = rules.hosts[j];
+        if (host === s || (host.length > s.length && host.slice(-(s.length + 1)) === '.' + s)) return true;
+      }
+      for (j = 0; j < rules.exact.length; j++) {
+        s = rules.exact[j];
+        if (host === s || full === s) return true;
+      }
+      if (ah && ap && ah.test(full) && ap.test(u.pathname)) return true;
     }
     return false;
   }
@@ -264,6 +294,8 @@
     WATCH_ONLY: WATCH_ONLY,
     siteForUrl: siteForUrl,
     watchesUrl: watchesUrl,
+    watchRules: watchRules,
+    watchesByRules: watchesByRules,
     isProtectedKeySystem: isProtectedKeySystem,
     keySystemFamily: keySystemFamily,
     ruleKeyFor: ruleKeyFor,

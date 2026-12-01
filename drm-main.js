@@ -23,6 +23,8 @@ const cp = require('child_process');
 const DrmSites = require('./drm-sites');
 
 const PRELOAD_FILE = path.join(__dirname, 'drm-preload.js');
+/** The renderer argument that carries the watch list (drm-preload.js RULES_ARG). */
+const PRELOAD_ARG = '--quartz-drm-watch=';
 const STORE_FILE = 'drm.json';
 const MAX_RULES = 200;
 const LAUNCH_TIMEOUT_MS = 5000;
@@ -366,8 +368,6 @@ function create(o) {
     const s = opts.session && opts.session.defaultSession;
     if (!s) { preloadTrouble = 'the browser session was not ready.'; return; }
     if (opts.noWatch === true) { preloadTrouble = 'the page watcher is off for this test run.'; return; }
-    // The preload asks main synchronously (drm:watch-here) and would wait forever with no one to answer.
-    if (!opts.ipcMain) { preloadTrouble = 'the page watcher has no way to ask which sites to watch.'; return; }
     if (typeof s.registerPreloadScript !== 'function') {
       preloadTrouble = 'this Electron cannot add a page watcher (no session preload support).';
       return;
@@ -379,31 +379,17 @@ function create(o) {
     }
   }
 
-  const ipc = opts.ipcMain;
   /*
-   * Asked synchronously by drm-preload.js in each web frame, before its page script runs:
-   * may the watcher wrap EME here? Yes only on the sites DrmSites.watchesUrl() lists, judged
-   * by the frame's own address (as the preload and main see it) and its top frame's. Always
-   * answers (a sync question left unanswered would hang the page).
+   * The one argument every guest gets at creation (webPreferences.additionalArguments: main.js
+   * will-attach-webview, the sign-in popups, Lumen's sheets): the sites drm-preload.js may watch,
+   * as DrmSites.watchRules() data, URI-encoded JSON. The preload reads it from process.argv before
+   * any page script runs; nothing is asked of main per frame. Built once: the lists don't change.
    */
-  function watchHere(event, href) {
-    try {
-      if (!event || !event.sender || opts.isChromeSender(event)) return false;
-      const urls = [typeof href === 'string' ? href.slice(0, 2048) : ''];
-      const f = event.senderFrame;
-      try { if (f && typeof f.url === 'string') urls.push(f.url); } catch (err) { /* frame gone */ }
-      try { if (f && f.top && typeof f.top.url === 'string') urls.push(f.top.url); } catch (err) { /* frame gone */ }
-      return DrmSites.watchesUrl(urls, extraSites, extraWatch);
-    } catch (err) {
-      return false;
-    }
-  }
+  const watchArg = PRELOAD_ARG + encodeURIComponent(JSON.stringify(DrmSites.watchRules(extraSites, extraWatch)));
+  function preloadArg() { return watchArg; }
 
+  const ipc = opts.ipcMain;
   if (ipc) {
-    ipc.on('drm:watch-here', (event, href) => {
-      let yes = false;
-      try { yes = watchHere(event, href); } finally { if (event) event.returnValue = yes === true; }
-    });
     // From any frame of any guest: what the page did. Checked, then passed on
     // with the guest's webContents id, which is how the chrome finds the tab.
     ipc.on('drm:eme', (event, payload) => {
@@ -443,7 +429,7 @@ function create(o) {
     });
   }
 
-  return { start, state, openInEdge, setAlways, edge, widevine, route, vmp, whenCdmReady, _preloadId: () => preloadId, _watchHere: watchHere };
+  return { start, state, openInEdge, setAlways, edge, widevine, route, vmp, whenCdmReady, _preloadId: () => preloadId, preloadArg };
 }
 
 /*
@@ -462,4 +448,4 @@ function testOverrides(argv, env) {
   };
 }
 
-module.exports = { create, PRELOAD_FILE, testOverrides };
+module.exports = { create, PRELOAD_FILE, PRELOAD_ARG, testOverrides };

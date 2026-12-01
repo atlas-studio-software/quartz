@@ -63,6 +63,8 @@ function create(deps) {
   const openDecision = typeof d.windowOpenDecision === 'function' ? d.windowOpenDecision : () => ({ action: 'deny' });
   const log = typeof d.log === 'function' ? d.log : (line) => console.log('[watch-player] ' + line);
   const test = d.test && typeof d.test === 'object' ? d.test : {};
+  // The DRM page watcher's site list (drm-main.js preloadArg): every sheet gets it at creation, as a tab does.
+  const drmArgs = () => { try { const a = typeof d.drmArg === 'function' ? d.drmArg() : ''; return a ? [String(a)] : []; } catch { return []; } };
   const testAuth = Array.isArray(test.authHosts) ? test.authHosts.map(String) : [];
   const realFreeGb = typeof d.freeGb === 'function' ? d.freeGb : () => os.freemem() / (1024 ** 3);
   // TESTS ONLY (test.freeFile, QUARTZ_PLAYER_FREE_FILE): a file holding a number of GB stands in for
@@ -368,7 +370,7 @@ function create(deps) {
       outlivesOpener: false,
       overrideBrowserWindowOptions: {
         show: false,
-        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: false },
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: false, additionalArguments: drmArgs() },
       },
       createWindow: (options) => {
         const view = new WebContentsView({ webPreferences: options.webPreferences, webContents: options.webContents });
@@ -398,7 +400,7 @@ function create(deps) {
     try {
       let sess = null;
       try { sess = p.contents.session; } catch { sess = null; }
-      const wp = { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: false };
+      const wp = { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: false, additionalArguments: drmArgs() };
       if (sess) wp.session = sess;
       view = new WebContentsView({ webPreferences: wp });
     } catch (err) {

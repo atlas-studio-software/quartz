@@ -577,6 +577,8 @@ const watchPlayer = (() => {
       windowOpenDecision: (details) => windowOpenDecision(details),
       log: (line) => { if (qlog) qlog.log.line(line); else console.log('[watch-player] ' + line); },
       leaks: watchLeaks,
+      // the DRM page watcher's site list for the layer's sheets (drm-main.js preloadArg), as for a tab
+      drmArg: () => drm.preloadArg(),
       test,
     });
     p.registerIpc();
@@ -1262,6 +1264,9 @@ function createWindow() {
     // A guest must not host a <webview> of its own: this hook belongs to the
     // chrome's webContents, so a NESTED attach would never reach it.
     webPreferences.webviewTag = false;
+    // The DRM page watcher's site list (drm-main.js preloadArg), read by drm-preload.js from process.argv
+    // before any page script runs. Set, never appended to: a page can't add arguments of its own.
+    webPreferences.additionalArguments = [drm.preloadArg()];
     // TEST ONLY (QUARTZ_TEST_NO_WINDOW_FULLSCREEN=1, watch-player-e2e.js): a video's own
     // fullscreen stays inside the off-screen test window instead of moving it onto a monitor.
     if (process.argv.includes('--test-profile') && process.env.QUARTZ_TEST_NO_WINDOW_FULLSCREEN === '1') {
@@ -5837,6 +5842,7 @@ function popupWindowOptions(features) {
       nodeIntegration: false,
       webviewTag: false,
       devTools: false,
+      additionalArguments: [drm.preloadArg()],   // the DRM page watcher's site list, as for a tab
     },
   };
   if (owner) {

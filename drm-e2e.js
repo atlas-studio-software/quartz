@@ -75,6 +75,11 @@ function encryptedWebmInit() {
 }`;
 const PAGES = {
   '/plain.html': `<!doctype html><title>plain</title><p>Nothing to play here.</p>`,
+  // A frame that tells its parent how its own EME function prints, and a page that holds one from ?f=<url>.
+  '/frame.html': `<!doctype html><title>frame</title><script>parent.postMessage({ look: Function.prototype.toString.call(navigator.requestMediaKeySystemAccess) }, '*');</script>`,
+  '/outer.html': `<!doctype html><title>outer</title><script>window.__frameLook = null;
+    addEventListener('message', (e) => { if (e.data && typeof e.data.look === 'string') window.__frameLook = e.data.look; });
+    const f = document.createElement('iframe'); f.src = new URLSearchParams(location.search).get('f'); document.body.appendChild(f);</script>`,
   '/plain2.html': `<!doctype html><title>plain2</title><p>Nothing here either.</p>`,
   '/probe.html': `<!doctype html><title>probe</title><p>probe</p><script>
     window.__probe = 'pending';
@@ -250,6 +255,18 @@ async function guest(urlRe) {
     await sleep(700);
     const cki = await info('ck');
     check(cki.bar === null && cki.seen.denied.length === 0, 'clearkey: no bar, nothing reported', cki);
+
+    // ---- 3b. frames: a cross-site frame (its own renderer process) inside a watched page is watched, by the
+    // list it got at creation (additionalArguments) and its top frame's origin; inside an ordinary page it is not.
+    for (const [name, top, frame, watched] of [['fw', W, B, true], ['fb', B, B, false]]) {
+      await open(name, top + '/outer.html?f=' + encodeURIComponent(frame + '/frame.html'));
+      const gO = await guest(new RegExp(top.replace(/[.:/]/g, (ch) => '\\' + ch) + '/outer\\.html'));
+      const look = await gO.waitFor('window.__frameLook', 12000).catch((e) => 'ERR ' + e.message);
+      gO.close();
+      check(watched ? (/\[native code\]/.test(look) && look !== 'function requestMediaKeySystemAccess() { [native code] }') : look === 'function requestMediaKeySystemAccess() { [native code] }',
+        (watched ? 'a cross-site frame inside a watched page is watched' : 'a frame inside an ordinary page keeps the browser’s own EME function'), look);
+      await chrome.ev('closeTab(window.__t.' + name + '.id), 1');
+    }
 
     // ---- 4a. the same page on an ordinary site: not watched, so no bar and nothing recorded ------------------
     await open('needsB', B + '/needs.html');

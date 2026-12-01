@@ -44,13 +44,67 @@ function isWebFrame() {
 }
 
 /*
- * Only on the streaming sites drm-sites.js watchesUrl() lists: main answers for this frame
- * (its own address and its top frame's), before any page script runs. Every other page keeps
- * the browser's own EME functions and gets no listener. A guest preload is sandboxed and can't
- * load drm-sites.js itself, hence the one synchronous question per web frame.
+ * Only on the streaming sites drm-sites.js watchesUrl() lists, judged by this frame's own address
+ * and its top frame's. The list comes with the guest: main adds it to every guest's
+ * webPreferences.additionalArguments (drm-main.js preloadArg), so it is in process.argv before any
+ * page script runs, with no message to main. A sandboxed preload can't load drm-sites.js, so the
+ * matcher below is a copy of drm-sites.js watchesByRules (tests/drm-watch-scope-test.js keeps the
+ * two the same). No list (a surface main didn't give one): not watched, and the top frame says so.
  */
+const RULES_ARG = '--quartz-drm-watch=';
+
+function rulesFromArgv() {
+  try {
+    const argv = (typeof process !== 'undefined' && process && Array.isArray(process.argv)) ? process.argv : [];
+    for (const a of argv) {
+      if (typeof a === 'string' && a.indexOf(RULES_ARG) === 0) return JSON.parse(decodeURIComponent(a.slice(RULES_ARG.length)));
+    }
+  } catch (err) { /* unreadable: no list */ }
+  return null;
+}
+
+/* The top frame's address: its full URL when this frame may read it, else its origin. */
+function topAddress() {
+  try { if (window.top === window) return String(location.href); } catch (err) { /* cross-origin */ }
+  try { return String(window.top.location.href); } catch (err) { /* cross-origin */ }
+  try { const ao = location.ancestorOrigins; if (ao && ao.length) return String(ao[ao.length - 1]) + '/'; } catch (err) { /* none */ }
+  return '';
+}
+
+function watchesByRules(rules, urls) {
+  if (!rules || !Array.isArray(rules.hosts) || !Array.isArray(rules.exact)) return false;
+  var list = Array.isArray(urls) ? urls : [urls];
+  var ah = rules.amazonHost ? new RegExp(rules.amazonHost) : null;
+  var ap = rules.amazonPath ? new RegExp(rules.amazonPath, rules.amazonPathFlags || '') : null;
+  for (var i = 0; i < list.length && i < 4; i++) {
+    var url = list[i];
+    if (typeof url !== 'string' || !url || url.length > 8192) continue;
+    var u;
+    try { u = new URL(url); } catch (err) { continue; }
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname) continue;
+    var full = String(u.hostname).toLowerCase().replace(/\.$/, '');
+    var host = full.indexOf('www.') === 0 ? full.slice(4) : full;
+    var j, s;
+    for (j = 0; j < rules.hosts.length; j++) {
+      s = rules.hosts[j];
+      if (host === s || (host.length > s.length && host.slice(-(s.length + 1)) === '.' + s)) return true;
+    }
+    for (j = 0; j < rules.exact.length; j++) {
+      s = rules.exact[j];
+      if (host === s || full === s) return true;
+    }
+    if (ah && ap && ah.test(full) && ap.test(u.pathname)) return true;
+  }
+  return false;
+}
+
 function watchedHere() {
-  try { return ipcRenderer.sendSync('drm:watch-here', String(location.href).slice(0, 2048)) === true; } catch (err) { return false; }
+  const rules = rulesFromArgv();
+  if (!rules) {
+    try { if (window === window.top) ipcRenderer.send('drm:hook', { ok: false, result: 'no site list' }); } catch (err) { /* going away */ }
+    return false;
+  }
+  return watchesByRules(rules, [String(location.href).slice(0, 2048), topAddress().slice(0, 2048)]);
 }
 
 if (isWebFrame() && watchedHere()) {

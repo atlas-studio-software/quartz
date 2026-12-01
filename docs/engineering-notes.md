@@ -864,9 +864,14 @@ alone is a probe that YouTube, Twitch and ad scripts make, and never shows a bar
 a session preload that wraps requestMediaKeySystemAccess (and MediaKeys.createSession,
 MediaKeySession.update) in pass-through Proxies in the main world. Since 2026-12-01 it runs ONLY on
 the sites `drm-sites.js` `watchesUrl()` lists (the services above plus `WATCH_ONLY`: ESPN, whose
-player opens in Lumen), judged by the frame's own address and its top frame's; the preload asks main
-once per web frame with a synchronous `drm:watch-here` (a guest preload is sandboxed and can't load
-the list itself). Every other page keeps the browser's own EME functions: a wrapped function prints
+player opens in Lumen), judged by the frame's own address and its top frame's. The list reaches the
+sandboxed preload at creation, never by a message: main puts `DrmSites.watchRules()` (URI-encoded
+JSON, one `--quartz-drm-watch=` argument, `drm-main.js` `preloadArg`) in every guest's
+`webPreferences.additionalArguments` (will-attach-webview, the sign-in popups, Lumen's sheets), and
+the preload reads `process.argv`. Its matcher is a line-for-line copy of `watchesByRules` (the test
+fails if they differ). A cross-origin frame knows only its top frame's origin
+(`location.ancestorOrigins`), so the Prime Video path rule can't apply to its top. A guest with no
+list is not watched and Settings says so. Every other page keeps the browser's own EME functions: a wrapped function prints
 as `function () { [native code] }`, without its name, which a site's bot check can read. The cost:
 an unknown streaming site gets no behaviour bar any more. Settings → Protected video says the scope.
 Tests: `tests/drm-watch-scope-test.js`; the e2e uses 127.0.0.2 (`QUARTZ_DRM_TEST_WATCH`) as a
