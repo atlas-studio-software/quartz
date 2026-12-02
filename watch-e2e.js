@@ -564,10 +564,25 @@ async function measureMotion(g, o) {
   if (o.trace) {
     try { await g.send('Tracing.start', { transferMode: 'ReturnAsStream', traceConfig: { recordMode: 'recordAsMuchAsPossible', includedCategories: TRACE_CATS } }); tracing = true; await sleep(300); } catch (e) { if (o.say) o.say('trace: could not start: ' + e.message.slice(0, 120)); }
   }
-  await g.ev(`(() => { window.__e2eFr = { d: [], ts: [], on: true, wash: 0, washT: [], long: [], stepT: [], step: -1, stepAt: 0, t0: performance.now() }; let last = performance.now();
-    const f = (t) => { const x = window.__e2eFr; if (!x.on) return; const dt = t - last; x.d.push(dt); x.ts.push(t); last = t;
-      if (dt > 20 && x.d.length > 3) x.long.push({ at: Math.round(t - x.t0), dt: Math.round(dt * 10) / 10, step: x.step, sinceStep: Math.round(t - x.stepAt), washesBefore: x.wash });
+  // Diagnostics only (they decide nothing): per frame, how late its rAF callback ran after the
+  // frame's start ("late") and how long the main thread stayed busy from that callback until a task
+  // posted from it ran, i.e. the rest of that frame's rendering ("work"); plus long-animation-frame
+  // entries (the API reports only frames over 50 ms), event timing (handlers over 16 ms) and
+  // resource loads, so each long frame can be named after the run (motionWhy below).
+  await g.ev(`(() => { window.__e2eFr = { d: [], ts: [], on: true, wash: 0, washT: [], long: [], stepT: [], step: -1, stepAt: 0, t0: performance.now(), fm: [], loaf: [], evt: [], res: [], obs: [] }; let last = performance.now();
+    const mc = new MessageChannel(); mc.port1.onmessage = (e) => { const m = window.__e2eFr.fm[e.data]; if (m) m.work = performance.now() - m.cb; };
+    const f = (t) => { const x = window.__e2eFr; if (!x.on) return; const cb = performance.now(); const dt = t - last; x.d.push(dt); x.ts.push(t); last = t;
+      x.fm.push({ cb: cb, late: cb - t, work: null }); mc.port2.postMessage(x.fm.length - 1);
+      if (dt > 20 && x.d.length > 3) x.long.push({ at: Math.round(t - x.t0), dt: Math.round(dt * 10) / 10, step: x.step, sinceStep: Math.round(t - x.stepAt), washesBefore: x.wash, i: x.ts.length - 1 });
       requestAnimationFrame(f); }; requestAnimationFrame(f);
+    const sup = (typeof PerformanceObserver === 'function' && PerformanceObserver.supportedEntryTypes) || [];
+    window.__e2eFr.sup = { loaf: sup.indexOf('long-animation-frame') !== -1, event: sup.indexOf('event') !== -1 };
+    const watch = (type, opts, fn) => { if (sup.indexOf(type) === -1) return; try { const po = new PerformanceObserver((l) => { const x = window.__e2eFr; for (const en of l.getEntries()) fn(x, en); }); po.observe(Object.assign({ type: type }, opts)); window.__e2eFr.obs.push(po); } catch (e) { window.__e2eFr.sup[type + 'Error'] = String(e && e.name); } };
+    const base = (u) => { try { const p = new URL(u); return (p.protocol === 'file:' ? '' : p.host) + '/' + p.pathname.split('/').pop().slice(0, 40); } catch (e) { return String(u).split('/').pop().slice(0, 40); } };
+    watch('long-animation-frame', {}, (x, en) => x.loaf.push({ start: en.startTime, dur: en.duration, block: en.blockingDuration, renderStart: en.renderStart, slStart: en.styleAndLayoutStart,
+      scripts: [...(en.scripts || [])].map((s) => ({ type: s.invokerType, invoker: String(s.invoker || '').slice(0, 60), src: base(s.sourceURL || ''), fn: String(s.sourceFunctionName || '').slice(0, 40), at: s.sourceCharPosition, dur: s.duration, forced: s.forcedStyleAndLayoutDuration })) }));
+    watch('event', { durationThreshold: 16 }, (x, en) => x.evt.push({ name: en.name, start: en.startTime, dur: en.duration, handler: en.processingEnd - en.processingStart, delay: en.processingStart - en.startTime }));
+    watch('resource', {}, (x, en) => x.res.push({ name: base(en.name), type: en.initiatorType, start: en.startTime, end: en.responseEnd }));
     const mo = new MutationObserver((ms) => { for (const m of ms) if (m.target.tagName === 'CANVAS' && m.target.classList.contains('on')) { const x = window.__e2eFr; x.wash++; x.washT.push(Math.round(performance.now() - x.t0)); } });
     document.querySelectorAll('#wash canvas').forEach((c) => mo.observe(c, { attributes: true, attributeFilter: ['class'] })); window.__e2eFr.mo = mo; return 1; })()`);
   await g.ev("(() => { const c = document.querySelector('#stack .lrow[data-d=\"0\"] .rt [tabindex=\"0\"]'); if (c) c.focus({ preventScroll: true }); return !!c; })()");
@@ -588,8 +603,27 @@ async function measureMotion(g, o) {
   }
   if (o.say) o.say('motion: focus after each step (row/card): ' + seen.join(' '));
   await sleep(600);
-  const fr = await g.ev("(() => { const x = window.__e2eFr; x.on = false; x.mo.disconnect(); const d = x.d.slice(3); return { n: d.length, over: d.filter((v) => v > 20).length, max: Math.max.apply(null, d), wash: x.wash, washT: x.washT, long: x.long, ts: x.ts, stepT: x.stepT, t0: x.t0 }; })()");
+  // Stop recording at the same moment as before; read 100 ms later so the last frames' "work"
+  // messages and observer entries have landed (the frame list itself no longer changes).
+  await g.ev('(() => { const x = window.__e2eFr; x.on = false; x.mo.disconnect(); return 1; })()');
   const l1 = await layouts();
+  await sleep(100);
+  const fr = await g.ev(`(() => { const x = window.__e2eFr; x.obs.forEach((po) => po.disconnect()); const d = x.d.slice(3);
+    const r1 = (v) => (typeof v === 'number' && isFinite(v)) ? Math.round(v * 10) / 10 : null; const rel = (v) => Math.round(v - x.t0);
+    const stepOf = (t) => { let s = -1; for (let k = 0; k < x.stepT.length; k++) if (x.stepT[k] <= t) s = k; return s; };
+    const why = (i) => { const a = x.ts[i - 1], b = x.ts[i], p = x.fm[i - 1] || {}, c = x.fm[i] || {}; const over = (s, e) => s <= b && e >= a;
+      return { prevLate: r1(p.late), prevWork: r1(p.work), late: r1(c.late), work: r1(c.work),
+        loaf: x.loaf.filter((l) => over(l.start, l.start + l.dur)).map((l) => ({ at: rel(l.start), dur: r1(l.dur), block: r1(l.block), render: l.renderStart && l.slStart ? r1(l.slStart - l.renderStart) : null, styleLayout: l.slStart ? r1(l.start + l.dur - l.slStart) : null,
+          scripts: l.scripts.map((s) => ({ type: s.type, invoker: s.invoker, src: s.src, fn: s.fn, at: s.at, dur: r1(s.dur), forced: r1(s.forced) })) })),
+        events: x.evt.filter((e) => over(e.start, e.start + e.dur)).map((e) => ({ name: e.name, at: rel(e.start), dur: r1(e.dur), handler: r1(e.handler), delay: r1(e.delay) })),
+        res: x.res.filter((q) => q.end >= a - 50 && q.end <= b).map((q) => ({ name: q.name, type: q.type, at: rel(q.start), end: rel(q.end) })) }; };
+    const frame = (k) => { const s = stepOf(x.ts[k - 1]); return { at: rel(x.ts[k]), dt: r1(x.d[k]), step: s, sinceStep: s >= 0 ? Math.round(x.ts[k - 1] - x.stepT[s]) : null }; };
+    x.long.forEach((l) => { l.why = why(l.i); delete l.i; });
+    const idx = []; for (let k = 3; k < x.d.length; k++) idx.push(k);
+    const near = idx.filter((k) => x.d[k] > 18 && !(x.d[k] > 20)).sort((p, q) => x.d[q] - x.d[p]).slice(0, 8).map((k) => Object.assign(frame(k), why(k)));
+    const topWork = idx.filter((k) => x.fm[k] && typeof x.fm[k].work === 'number').sort((p, q) => x.fm[q].work - x.fm[p].work).slice(0, 5).map((k) => Object.assign(frame(k), { late: r1(x.fm[k].late), work: r1(x.fm[k].work) }));
+    const diag = { sup: x.sup, loafN: x.loaf.length, eventN: x.evt.length, resN: x.res.length, near: near, topWork: topWork };
+    return { n: d.length, over: d.filter((v) => v > 20).length, max: Math.max.apply(null, d), wash: x.wash, washT: x.washT, long: x.long, ts: x.ts, stepT: x.stepT, t0: x.t0, diag: diag }; })()`);
   let summary = null;
   if (tracing) {
     try { await traceToFile(g, o.trace); summary = summarizeTrace(o.trace, fr); fs.writeFileSync(o.trace + '.summary.json', JSON.stringify(summary, null, 1)); if (o.say) o.say('trace: ' + o.trace + ' (' + Math.round(fs.statSync(o.trace).size / 1048576) + ' MB), summary ' + o.trace + '.summary.json'); } catch (e) { if (o.say) o.say('trace: failed: ' + e.message.slice(0, 160)); }
@@ -600,6 +634,29 @@ async function measureMotion(g, o) {
   const steadyLong = (fr.long || []).filter((l) => !atFirstWash(l));
   const firstLong = (fr.long || []).filter(atFirstWash);
   return { fr, layouts: l1 - l0, steadyLong, firstLong, summary };
+}
+
+/**
+ * Diagnostics only: what the main thread was doing around each frame over 20 ms (and the worst
+ * 18-20 ms ones), from measureMotion's per-frame late/work numbers, long-animation-frame entries,
+ * event timing and resource loads. "late" = the frame's rAF callback start after the frame began;
+ * "work" = rAF callback start until a task posted from it ran (the rest of that frame's rendering).
+ */
+function motionWhy(fr) {
+  const dg = fr.diag || {}, sup = dg.sup || {};
+  const one = (f) => {
+    const w = f.why || f;
+    const parts = [f.dt + ' ms at step ' + f.step + ' +' + f.sinceStep + ' ms: frame before late ' + w.prevLate + ' / work ' + w.prevWork + ' ms, this frame late ' + w.late + ' / work ' + w.work + ' ms'];
+    parts.push((w.loaf || []).length ? 'LoAF ' + w.loaf.map((l) => l.dur + ' ms at ' + l.at + ' (blocking ' + l.block + ', render ' + l.render + ', style+layout ' + l.styleLayout + '; scripts: '
+      + ((l.scripts || []).map((s) => s.type + ' ' + s.invoker + ' ' + s.src + (s.fn ? ' ' + s.fn : '') + (s.at >= 0 ? '@' + s.at : '') + ' ' + s.dur + ' ms, forced style+layout ' + s.forced + ' ms').join('; ') || 'none') + ')').join(', ') : 'no LoAF');
+    if ((w.events || []).length) parts.push('events ' + w.events.map((e) => e.name + ' at ' + e.at + ' ' + e.dur + ' ms (handler ' + e.handler + ', input delay ' + e.delay + ')').join(', '));
+    if ((w.res || []).length) parts.push('loads finished ' + w.res.map((q) => q.type + ' ' + q.name + ' ' + q.at + '-' + q.end).join(', '));
+    return parts.join('; ');
+  };
+  return 'attribution [LoAF ' + (sup.loaf ? 'on (it reports frames over 50 ms only)' : 'NOT supported') + ', event timing ' + (sup.event ? 'on' : 'NOT supported')
+    + '; seen: ' + dg.loafN + ' LoAF, ' + dg.eventN + ' events, ' + dg.resN + ' loads]: over 20 ms: ' + ((fr.long || []).length ? fr.long.map(one).join(' | ') : 'none')
+    + '; 18-20 ms: ' + ((dg.near || []).length ? dg.near.map(one).join(' | ') : 'none')
+    + '; busiest frames: ' + ((dg.topWork || []).map((f) => 'work ' + f.work + ' ms at step ' + f.step + ' +' + f.sinceStep + ' (late ' + f.late + ', interval ' + f.dt + ')').join(', ') || 'none');
 }
 
 /** Tracing.end, then the stream (IO.read) into `file`, chunk by chunk. */
@@ -730,7 +787,7 @@ async function runMotion(ctx, N) {
         per.push({ run, steady: mm.steadyLong.length, max: fr.max, n: fr.n });
         say('motion run ' + run + ' [' + loadNote() + ', ' + THEME + ', ' + rows + ' cards]: ' + fr.n + ' frames, ' + fr.over + ' over 20 ms (max ' + fr.max.toFixed(1) + ' ms); steady stepping over 20 ms: '
           + mm.steadyLong.length + (mm.steadyLong.length ? ' (' + mm.steadyLong.map((l) => l.dt + ' ms at step ' + l.step + ' ' + STEP_KEYS[l.step] + ' +' + l.sinceStep + ' ms').join(', ') + ')' : '')
-          + '; first wash paint: ' + mm.firstLong.map((l) => l.dt + ' ms').join(', ') + '; wash cross-fades ' + fr.wash + ' at ' + JSON.stringify(fr.washT) + '; layouts ' + mm.layouts);
+          + '; first wash paint: ' + mm.firstLong.map((l) => l.dt + ' ms').join(', ') + '; wash cross-fades ' + fr.wash + ' at ' + JSON.stringify(fr.washT) + '; layouts ' + mm.layouts + '; ' + motionWhy(fr));
         check(fr.n > 200 && rows > 0, 'motion run ' + run + ': the page rendered through the steps (' + fr.n + ' frames, ' + rows + ' cards)');
         g.close();
       } finally { await q.quit(); }
@@ -1222,7 +1279,7 @@ if (require.main === module) {
     const mm = await measureMotion(g, { say, trace: TRACE });   // --trace F: trace the long session's stepping too
     const fr = mm.fr;
     const l0 = 0, l1 = mm.layouts;
-    say('motion [' + (fs.existsSync(path.join(os.tmpdir(), 'claude-heavytest.mutex2')) ? 'UNDER LOAD (mutex2 held)' : 'clean (mutex2 absent)') + ']: ' + fr.n + ' frames, ' + fr.over + ' over 20 ms (max ' + fr.max.toFixed(1) + ' ms), ' + fr.wash + ' wash cross-fades, ' + (l1 - l0) + ' layouts over 10 steps');
+    say('motion [' + (fs.existsSync(path.join(os.tmpdir(), 'claude-heavytest.mutex2')) ? 'UNDER LOAD (mutex2 held)' : 'clean (mutex2 absent)') + ']: ' + fr.n + ' frames, ' + fr.over + ' over 20 ms (max ' + fr.max.toFixed(1) + ' ms), ' + fr.wash + ' wash cross-fades, ' + (l1 - l0) + ' layouts over 10 steps; ' + motionWhy(fr));
     check(fr.n > 200, 'motion: the page rendered through the steps (' + fr.n + ' frames in ~8 s)', fr);
     // WHEN each long frame fell: its step, ms after that key, and how far from the FIRST wash
     // cross-fade (the one-time decode and pre-blur of the first image). The lead's bar (watch-lead,
