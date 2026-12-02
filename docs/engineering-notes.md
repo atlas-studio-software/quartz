@@ -539,6 +539,18 @@ for pages and frames only, and the same holds on an Electron that refuses `types
 applies `$csp` to main frames only; frame responses still reach it so a later version that serves
 frames keeps working.
 
+**Iframes and cosmetic rules.** Ghostery's frame preload asks main for a document's hiding CSS and
+scriptlets, and its adapter applies the answer on `event.sender`, the tab's webContents, i.e. the
+TOP page, whichever frame asked. Guests keep `nodeIntegrationInSubFrames` off (and must), so that
+preload runs in main frames only: measured by iframe-scriptlets-e2e.js (one page with a
+cross-origin and a same-origin iframe, one scriptlet and one hiding rule per host: one request from
+the top frame, none from the frames; the frames get no CSS or scriptlets, the top page only its own
+host's). adblock-hooks.js still skips any request whose `senderFrame` has a parent, so a frame's
+rules can never land on the page itself if a later Electron lets frames ask; skips are counted
+(`inject.skippedSub`) and said on the shield's hook line. Running a frame's scriptlets in that frame
+from main (`webFrameMain.executeJavaScript`) was considered and not built: main has no
+document-start hook for a subframe, so it would race the frame's own scripts.
+
 **YouTube and scriptlets.** Clicking a video on YouTube is a same-document navigation, so the player
 is built from a fetch, not from a fresh document — which is why a reload always appeared to fix a
 player that would not start. The exception filters above were the first guess and were not the cause.

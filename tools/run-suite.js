@@ -181,8 +181,11 @@ const TESTS = [
   // (adblock-hooks.js pageOf): a no-referrer page on an allowlisted host is let through.
   { name: 'adblock-source', file: 'tests/adblock-source-test.js' },
   // A page's scriptlets go in as ONE script with each shared helper once, so two fetch wrappers can't
-  // overflow the page's Function.prototype.toString (adblock-hooks.js joinScriptlets); top-frame target pinned.
+  // overflow the page's Function.prototype.toString (adblock-hooks.js joinScriptlets); an iframe's request injects nothing.
   { name: 'adblock-scriptlets-once', file: 'tests/adblock-scriptlets-once-test.js' },
+  // A rule request from inside a frame injects nothing anywhere (the adapter would put it on the top page);
+  // counted as inject.skippedSub and said on the shield's hook line (adblock-hooks.js, shield.js).
+  { name: 'adblock-subframe', file: 'tests/adblock-subframe-test.js' },
   // the DRM page watcher wraps EME only on the known streaming sites (drm-sites.js watchesUrl); every other page keeps its own
   { name: 'drm-watch-scope', file: 'tests/drm-watch-scope-test.js' },
   // The accent per theme (look-sync v2.2): light on the islands profile (189 = #083f49), dark as it was.

@@ -185,7 +185,16 @@
     return 'This session the ad blocker checked ' + total + (total === 1 ? ' request' : ' requests')
       + (top ? ' (' + top + ')' : '') + ' in ' + ms + ' ms. Its response-header hook ran '
       + heads + (heads === 1 ? ' time' : ' times')
-      + (hooks.headersFiltered === false ? ' (on every response: this Electron could not limit it).' : ' (pages and frames only).');
+      + (hooks.headersFiltered === false ? ' (on every response: this Electron could not limit it).' : ' (pages and frames only).')
+      + skippedSubText(hooks.inject);
+  }
+
+  /** Rule requests from inside a frame, skipped (adblock-hooks.js): they would have landed on the page itself. */
+  function skippedSubText(inject) {
+    var n = inject && typeof inject === 'object' ? Number(inject.skippedSub) || 0 : 0;
+    if (n <= 0) return '';
+    return ' ' + n + (n === 1 ? ' request from inside a frame was' : ' requests from inside frames were')
+      + ' skipped: their hiding rules and scripts would have run on the page itself, not in the frame.';
   }
 
   /**
