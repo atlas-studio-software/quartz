@@ -397,7 +397,46 @@ async function pillGapEnd(g) {
   await g.ev(`(() => { const s = document.getElementById('e2e-pill-gap'); if (s) s.textContent = ''; return 1; })()`).catch(() => 0);
 }
 
+/*
+ * The strip is rebuilt on every render (watch.js renderStrip), and once in a while a pill had no
+ * box at the moment of the press, so click() gave up, no read started and the round failed on
+ * that. The press now waits, bounded, for the pill to have a box; if it never gets one, the reason
+ * is logged and the round's "pressed Retry" check FAILS. One wait for a box, never a second press.
+ */
+const PRESS_WAIT_MS = 5000;
+const lastPress = {};
+async function boxWithin(g, sel, ms) {
+  const t0 = Date.now();
+  for (;;) {
+    const r = await g.ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return 0;
+      const b = e.getBoundingClientRect(); return b.width && b.height ? 1 : 0; })()`).catch(() => 0);
+    if (r) return { ok: true, waited: Date.now() - t0 };
+    if (Date.now() - t0 >= ms) break;
+    await sleep(100);
+  }
+  return { ok: false, waited: Date.now() - t0 };
+}
+const pillWhy = (id) => `(() => { const id = ${JSON.stringify(id)};
+  const box = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); const cs = getComputedStyle(e);
+    return { w: Math.round(b.width), h: Math.round(b.height), x: Math.round(b.left), y: Math.round(b.top), display: cs.display, visibility: cs.visibility }; };
+  const pill = document.querySelector('#pills .sp[data-svc="' + id + '"]');
+  const strip = document.getElementById('strip'); const pop = document.getElementById('pop');
+  const sn = window.__e2eSnap; const s = sn && Array.isArray(sn.services) ? sn.services.find((x) => x.id === id) : null;
+  return { pill: !!pill, main: box(pill && pill.querySelector('.sp-main')), pillBox: box(pill), pills: box(document.getElementById('pills')),
+    strip: box(strip), stripHidden: !!(strip && strip.hidden), pillCount: document.querySelectorAll('#pills .sp').length,
+    body: document.body.className, pop: !!(pop && !pop.hidden), view: [innerWidth, innerHeight],
+    svc: s && { state: s.state, reading: s.reading, queued: s.queued, paused: s.paused } }; })()`;
+
 async function retry(g, id) {
+  const box = await boxWithin(g, '#pills .sp[data-svc="' + id + '"] .sp-main', PRESS_WAIT_MS);
+  if (!box.ok) {
+    box.why = await g.ev(pillWhy(id)).catch((e) => ({ evalError: String((e && e.message) || e).slice(0, 200) }));
+    lastPress[id] = box;
+    console.log('[e2e] retry ' + id + ': its pill had no box after ' + box.waited + ' ms: ' + JSON.stringify(box.why));
+    return false;
+  }
+  lastPress[id] = box;
+  if (box.waited > 0) console.log('[e2e] retry ' + id + ': its pill got a box after ' + box.waited + ' ms');
   const p = await g.ev(UI.pill(id));
   if (p && p.act === 'Retry') return click(g, '#pills .sp[data-svc="' + id + '"] .sp-act');
   if (!(await click(g, '#pills .sp[data-svc="' + id + '"] .sp-main'))) return false;
@@ -1246,6 +1285,8 @@ if (require.main === module) {
         const ok = await retry(g, id);
         pressedAt[id] = Date.now() - t;
         if (!ok) say(label + ': could not press Retry for ' + id);
+        check(ok, label + ': pressed Retry on ' + NAMES[id] + ' (its pill had a box within ' + (PRESS_WAIT_MS / 1000) + ' s)',
+          ok ? undefined : (lastPress[id] && lastPress[id].why) || 'the pill had a box; the press failed later (see the retry lines above)');
         await sleep(150);
       }
       await pillGapEnd(g);
