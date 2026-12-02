@@ -3277,12 +3277,37 @@ function applyUnbreakRules(engine) {
  * nothing on screen. The user's report (11-06): Play, from Lumen or from Disney+'s
  * own home page, "just kept going back to the Disney home page". Same trade as
  * YouTube: the network rules still block, only the in-page rewriting goes.
+ *
+ * chatgpt.com is here because the page breaks with them in. The list carries
+ * two prevent-fetch rules for it (POST chatgpt.com/ces/v1/[a-z] and POST
+ * ab.chatgpt.com/v1/rgstr, both ChatGPT's own telemetry), and the library puts
+ * each scriptlet in as a script of its own, each with its own copy of the
+ * shared helper code that wraps window.fetch and Function.prototype.toString.
+ * With both in, the page's Function.prototype.toString overflows the stack:
+ * a site sweep with the blocker on read "RangeError: Maximum call stack size
+ * exceeded" out of those wrappers after a prompt was sent, and toString on a
+ * built-in function threw; with the blocker off, and in stock Electron, both
+ * were fine. The user's report: ChatGPT's own "hit a snag" page. Same trade
+ * again: no request to it was blocked by a network rule, and those rules and
+ * the ad-unit CSS stay on; only the two in-page fetch rewrites go.
  */
-const SCRIPTLET_FREE_HOSTS = ['youtube.com', 'x.com', 'twitter.com', 'disneyplus.com'];
+const SCRIPTLET_FREE_HOSTS = ['youtube.com', 'x.com', 'twitter.com', 'disneyplus.com', 'chatgpt.com'];
+
+/*
+ * No scriptlets on a site the user turned the ad blocker off for, either. The
+ * allowlist's two exception rules (allowRulesFor) stop the network rules and
+ * the hiding CSS, but the library still injects a hostname's scriptlets past
+ * an $elemhide exception, so "off for this site" left the page rewritten.
+ * Judged like the rules: the host or any subdomain of it.
+ */
+function onAllowlist(host) {
+  return !!host && adblockPrefs.allow.some((h) => host === h || host.endsWith('.' + h));
+}
 
 function scriptletsAllowedOn(url) {
   const host = hostOfUrl(url);
   if (!host) return true;
+  if (onAllowlist(host)) return false;
   return !SCRIPTLET_FREE_HOSTS.some((h) => host === h || host.endsWith('.' + h));
 }
 
