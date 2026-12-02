@@ -60,6 +60,13 @@ const GAME_FILE = path.join(os.tmpdir(), TAG + '-game.flag');
 const CAPTIONS = path.join(SHOTS, 'quartz-watch.txt');
 const FIX = path.join(__dirname, 'tests', 'watch-fixtures');
 const FORCE_GAP_MS = 31000;   // watch-main.js FORCE_GAP_MS is 30 s: a second Retry inside it reads once
+// Test-only fault, for proving the press path: WATCH_E2E_PILL_GAP=<service>:<ms|never> hides that
+// service's pill (no box) just before each failure round presses it, for <ms> or for the whole press.
+// It is never set in a normal run; a run with it set is expected to show its effect.
+const PILL_GAP = (() => {
+  const m = /^(youtube|disney|hulu|prime|espn):(\d+|never)$/.exec(process.env.WATCH_E2E_PILL_GAP || '');
+  return m ? { id: m[1], ms: m[2] === 'never' ? -1 : Number(m[2]) } : null;
+})();
 
 /* ---- what the fixtures should become (the adapters run here, on the same fixture files) --------- */
 const fxJson = (n) => JSON.parse(fs.readFileSync(path.join(FIX, n + '.json'), 'utf8'));
@@ -375,6 +382,21 @@ const WATCH_TABS = 'tabs.filter((t) => t && isWatchUrl(t.url))';
 const ACTIVE_IS_WATCH = '(() => { const w = findWatchTab(); return !!w && activeTabId === w.id; })()';
 
 /** Retry the way a user does: the pill's own Retry, else its popover's Retry / Read now. */
+/** WATCH_E2E_PILL_GAP: take the pill's box away (a style rule survives the strip's rebuilds). */
+async function pillGap(g, id, say) {
+  if (!PILL_GAP || PILL_GAP.id !== id) return;
+  say('[fault] WATCH_E2E_PILL_GAP: ' + id + "'s pill has no box for " + (PILL_GAP.ms < 0 ? 'the whole press' : PILL_GAP.ms + ' ms'));
+  await g.ev(`(() => { let s = document.getElementById('e2e-pill-gap');
+    if (!s) { s = document.createElement('style'); s.id = 'e2e-pill-gap'; document.head.appendChild(s); }
+    s.textContent = '#pills .sp[data-svc=${JSON.stringify(id)}] { display: none !important; }';
+    ${PILL_GAP.ms >= 0 ? 'setTimeout(() => { s.textContent = \'\'; }, ' + PILL_GAP.ms + ');' : ''}
+    return 1; })()`).catch(() => 0);
+}
+async function pillGapEnd(g) {
+  if (!PILL_GAP) return;
+  await g.ev(`(() => { const s = document.getElementById('e2e-pill-gap'); if (s) s.textContent = ''; return 1; })()`).catch(() => 0);
+}
+
 async function retry(g, id) {
   const p = await g.ev(UI.pill(id));
   if (p && p.act === 'Retry') return click(g, '#pills .sp[data-svc="' + id + '"] .sp-act');
@@ -1220,11 +1242,13 @@ if (require.main === module) {
       const t = Date.now();
       const pressedAt = {};
       for (const id of Object.keys(modes)) {
+        await pillGap(g, id, say);
         const ok = await retry(g, id);
         pressedAt[id] = Date.now() - t;
         if (!ok) say(label + ': could not press Retry for ' + id);
         await sleep(150);
       }
+      await pillGapEnd(g);
       try { await waitReads(g, Object.keys(modes), t, 150000); } catch (e) {
         const sn = await g.ev('window.__e2eSnap').catch(() => null);
         const open = Object.keys(modes).map((id) => { const s = sn && Array.isArray(sn.services) ? sn.services.find((x) => x.id === id) : null;
