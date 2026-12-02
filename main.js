@@ -3036,6 +3036,15 @@ app.on('certificate-error', (_event, _contents, url, _error, _certificate, callb
 const { ElectronBlocker, NetworkFilter } = require('@ghostery/adblocker-electron');
 const adblockRefresh = require('./adblock-refresh');
 const { createAdblockHooks } = require('./adblock-hooks');
+const { createStandins, SCHEME: STANDIN_SCHEME, PRIVILEGES: STANDIN_PRIVILEGES } = require('./adblock-standins');
+// $redirect stand-ins are served from their own scheme, not data: URLs (adblock-standins.js). A
+// scheme's privileges can only be registered before 'ready', and only in one call for the app.
+const adblockStandins = createStandins();
+try {
+  require('electron').protocol.registerSchemesAsPrivileged([{ scheme: STANDIN_SCHEME, privileges: STANDIN_PRIVILEGES }]);
+} catch (err) {
+  adblockStandins.setOff('its address scheme could not be registered (' + ((err && err.message) || 'error') + ')');
+}
 
 /**
  * Serialized engine. First run fetches the lists; later runs load this, and
@@ -3371,8 +3380,28 @@ const adblockHooks = createAdblockHooks({
   ipcMain,
   preloadPath: path.resolve(require.resolve('@ghostery/adblocker-electron-preload')),
   getBlocker: () => blocker,
+  standins: adblockStandins,
   log: (line) => { if (qlog) qlog.log.line(line); else console.log('[adblock] ' + line); },
 });
+
+/**
+ * The stand-in scheme's handler (adblock-standins.js), on the session the hooks use. Once: it
+ * serves only bodies the engine chose, so it stays when blocking is switched off. If it can't be
+ * registered, redirects are blocked instead and the shield's hook line says why.
+ */
+let standinHandled = false;
+function handleStandins(sess) {
+  if (standinHandled || !sess) return;
+  standinHandled = true;
+  if (adblockStandins.stats().off) return;
+  try {
+    sess.protocol.handle(STANDIN_SCHEME, adblockStandins.handler);
+  } catch (err) {
+    adblockStandins.setOff('its address scheme could not be served (' + ((err && err.message) || 'error') + ')');
+    const line = 'Ad blocker stand-in scripts are off: ' + adblockStandins.stats().off + '; such requests are blocked instead.';
+    if (qlog) qlog.log.line(line); else console.log('[adblock] ' + line);
+  }
+}
 
 function setBlockingEnabled(on) {
   const sess = session.defaultSession;
@@ -3381,6 +3410,7 @@ function setBlockingEnabled(on) {
     return;
   }
   if (on && !blockingOn) {
+    handleStandins(sess);
     adblockHooks.enable(sess);
     blockingOn = true;
   } else if (!on && blockingOn) {

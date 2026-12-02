@@ -271,7 +271,17 @@ function createAdblockHooks(d) {
   function onBeforeRequest(details, callback) {
     const t0 = clock();
     bump(counts.request, details);
-    relay('onBeforeRequest', withPage(details), callback);
+    const standins = d.standins || null;
+    if (standins && standins.isStandin(details && details.url)) {
+      // Our own stand-in, already chosen by the engine: never judged again.
+      callback({});
+    } else if (standins) {
+      // A $redirect answer comes back as a data: URL, which Chromium refuses for a page's
+      // request; adblock-standins.js serves the same body from its own scheme instead.
+      relay('onBeforeRequest', withPage(details), (response) => callback(standins.rewrite(response)));
+    } else {
+      relay('onBeforeRequest', withPage(details), callback);
+    }
     const ms = clock() - t0;
     time.requestMs += ms;
     if (ms > time.requestMaxMs) time.requestMaxMs = ms;
@@ -417,6 +427,9 @@ function createAdblockHooks(d) {
         separate: inject.separate,
         failed: inject.failed,
       },
+      // $redirect stand-ins (adblock-standins.js): redirects moved off data:, bodies served,
+      // requests blocked because the scheme is off; `off` holds the reason when it is.
+      standins: d.standins ? d.standins.stats() : null,
     };
   }
 

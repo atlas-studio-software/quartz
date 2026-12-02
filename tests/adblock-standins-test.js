@@ -1,0 +1,209 @@
+'use strict';
+
+/*
+ * tests/adblock-standins-test.js -- a $redirect stand-in reaches the page as a script it can run.
+ *
+ * Ghostery's Electron adapter answers a $redirect match with { redirectURL: 'data:...' }, and
+ * Chromium refuses a redirect from a page's request to a data: URL, so the stand-in never ran and
+ * the page's ga() / gtag() / dataLayer.push() threw as if the script were simply blocked.
+ * adblock-hooks.js now hands that answer to adblock-standins.js, which redirects to its own
+ * privileged scheme and serves the very same body from memory.
+ *
+ * Pure node, no Electron: a fake session dispatches Electron-shaped details to the hooks, which
+ * call a REAL Ghostery engine (ElectronBlocker.parse + updateResources) holding test resources.
+ * The served body is then run in a vm with a page-like global, and the page's own calls must not
+ * throw. Whether Chromium follows the redirect to the scheme is adblock-standin-e2e.js's job.
+ *
+ * One summary line: "adblock-standins: N passed, M failed".
+ */
+
+const vm = require('vm');
+const { ElectronBlocker } = require('@ghostery/adblocker-electron');
+// ADBLOCK_HOOKS_SRC=<path> runs the same checks against another copy of adblock-hooks.js (the fail-first run).
+const H = require(process.env.ADBLOCK_HOOKS_SRC || '../adblock-hooks');
+const S = require('../adblock-standins');
+
+let pass = 0;
+let fail = 0;
+function check(ok, name, extra) {
+  if (ok) { pass++; return; }
+  fail++;
+  console.log('FAIL ' + name + (extra === undefined ? '' : ' :: ' + JSON.stringify(extra).slice(0, 400)));
+}
+
+/* Test stand-ins shaped like the real ones: they define what pages call, and leave a marker. */
+const GTM_BODY = '(function(){var w=window;w.__standin=(w.__standin||[]).concat("gtm");'
+  + 'w.dataLayer=w.dataLayer||[];w.dataLayer.push=function(o){if(o&&typeof o.eventCallback==="function")o.eventCallback();return 1;};'
+  + 'w.google_tag_manager={};w.gtag=w.gtag||function(){};})();';
+const GA_BODY = '(function(){var w=window;w.__standin=(w.__standin||[]).concat("ga");'
+  + 'var ga=function(){var a=arguments[arguments.length-1];if(a&&typeof a.hitCallback==="function")a.hitCallback();};'
+  + 'ga.create=function(){return{get:function(){},set:function(){},send:function(){}}};ga.getAll=function(){return[]};'
+  + 'ga.loaded=true;w.ga=ga;w.GoogleAnalyticsObject="ga";})();';
+// The adapter's other shape: a content type with ";" goes in raw. '%' and '#' must survive.
+const HTML_BODY = '<!doctype html><p>100% stand-in #1</p>';
+const RESOURCES = JSON.stringify({
+  redirects: [
+    { name: 'googletagmanager_gtm.js', aliases: [], body: GTM_BODY, contentType: 'application/javascript' },
+    { name: 'google-analytics_analytics.js', aliases: ['analytics.js'], body: GA_BODY, contentType: 'application/javascript' },
+    { name: 'quartz-test-frame.html', aliases: [], body: HTML_BODY, contentType: 'text/html;charset=utf-8' },
+  ],
+  scriptlets: [],
+});
+
+const LISTS = [
+  '||tags.example/gtm.js$script,redirect=googletagmanager_gtm.js',
+  '||stats.example/analytics.js$script,redirect=google-analytics_analytics.js',
+  '||frames.example/ad.html$subdocument,redirect=quartz-test-frame.html',
+  '||ads.example^',
+].join('\n');
+
+const engine = ElectronBlocker.parse(LISTS);
+engine.updateResources(RESOURCES, 'test-1');
+
+/* ---- a fake session: one handler per event, as Electron keeps ---- */
+const reg = { request: null };
+const session = {
+  webRequest: {
+    onBeforeRequest: (filter, fn) => { reg.request = filter === null ? null : fn; },
+    onHeadersReceived: () => {},
+  },
+  registerPreloadScript: () => 'p1',
+  unregisterPreloadScript: () => {},
+};
+const ipcMain = { handle: () => {}, removeHandler: () => {}, on: () => {}, removeListener: () => {}, removeAllListeners: () => {} };
+let engineCalls = 0;
+const counted = new Proxy(engine, {
+  get(t, k) {
+    if (k === 'onBeforeRequest') return (d, cb) => { engineCalls++; return t.onBeforeRequest(d, cb); };
+    const v = t[k];
+    return typeof v === 'function' ? v.bind(t) : v;
+  },
+});
+const standins = S.createStandins();
+const hooks = H.createAdblockHooks({ ipcMain, preloadPath: 'x', getBlocker: () => counted, standins });
+hooks.enable(session);
+
+let nextId = 1;
+const PAGE = 'https://news.example/story';
+function ask(url, resourceType) {
+  const top = { url: PAGE };
+  top.top = top;
+  const details = { id: nextId++, url, method: 'GET', resourceType, referrer: PAGE, frame: top, webContents: { getURL: () => PAGE } };
+  let got;
+  let n = 0;
+  reg.request(details, (r) => { n++; got = r; });
+  return { r: got, n };
+}
+
+/** Runs a served body in a page-like global and then the page's own calls; returns what happened. */
+function runInPage(code, pageCalls) {
+  const win = {};
+  win.window = win;
+  const ctx = vm.createContext(win);
+  let loadError = '';
+  try { vm.runInContext(code, ctx, { timeout: 1000 }); } catch (e) { loadError = String(e && e.message); }
+  let callError = '';
+  try { vm.runInContext(pageCalls, ctx, { timeout: 1000 }); } catch (e) { callError = String(e && e.message); }
+  return { loadError, callError, win };
+}
+
+const PAGE_CALLS = 'var done = {}; '
+  + 'ga("create", "UA-1-1", "auto"); ga("send", "pageview", { hitCallback: function () { done.hit = 1; } }); '
+  + 'gtag("event", "x"); dataLayer.push({ event: "y", eventCallback: function () { done.cb = 1; } }); window.__done = done;';
+
+/* ---- 1. the gtm.js and analytics.js redirects never hand Chromium a data: URL ---- */
+for (const [label, url, body, type] of [
+  ['gtm.js', 'https://tags.example/gtm.js?id=GTM-1', GTM_BODY, 'application/javascript'],
+  ['analytics.js', 'https://stats.example/analytics.js', GA_BODY, 'application/javascript'],
+]) {
+  const { r, n } = ask(url, 'script');
+  check(n === 1, label + ': the request is answered exactly once', n);
+  const to = (r && r.redirectURL) || '';
+  check(!!to, label + ': it is still redirected to a stand-in (not blocked, not let through)', r);
+  check(!/^data:/i.test(to), label + ': the redirect is not a data: URL (Chromium refuses those for a page)', to.slice(0, 60));
+  check(to.startsWith(S.PREFIX), label + ': the redirect goes to the stand-in scheme', to.slice(0, 60));
+  const out = standins.serve(to);
+  check(out.status === 200, label + ': the scheme serves it', out.status);
+  check(out.contentType === type, label + ': with the resource\'s content type', out.contentType);
+  check(out.bytes.toString('utf8') === body, label + ': the body is the engine\'s resource, byte for byte');
+}
+
+/* ---- 2. what the page sees: the stand-ins run, and its own calls do not throw ---- */
+{
+  const gtm = standins.serve(ask('https://tags.example/gtm.js', 'script').r.redirectURL);
+  const ga = standins.serve(ask('https://stats.example/analytics.js', 'script').r.redirectURL);
+  const page = runInPage(gtm.bytes.toString('utf8') + '\n;\n' + ga.bytes.toString('utf8'), PAGE_CALLS);
+  check(!page.loadError, 'the served stand-ins run in a page', page.loadError);
+  check(JSON.stringify(page.win.__standin) === '["gtm","ga"]', 'both stand-ins ran (their markers are set)', page.win.__standin);
+  check(!page.callError, 'the page\'s ga() / gtag() / dataLayer.push() do not throw', page.callError);
+  check(page.win.__done && page.win.__done.hit === 1 && page.win.__done.cb === 1, 'the page\'s hitCallback and eventCallback are called (no hung navigation)', page.win.__done);
+  // What the page got before: the data: redirect failed, so no stand-in ran and the same calls threw.
+  const before = runInPage('', PAGE_CALLS);
+  check(/ga is not defined/.test(before.callError), 'control: with no stand-in loaded the same calls throw', before.callError);
+}
+
+/* ---- 3. a raw (";" content type) resource keeps its exact bytes ---- */
+{
+  const { r } = ask('https://frames.example/ad.html', 'subFrame');
+  const to = (r && r.redirectURL) || '';
+  check(to.startsWith(S.PREFIX), 'a frame redirect also goes to the stand-in scheme', to.slice(0, 60));
+  const out = standins.serve(to);
+  check(out.bytes.toString('utf8') === HTML_BODY && out.contentType === 'text/html;charset=utf-8', 'a raw-shaped resource is served verbatim, % and # included', { body: out.bytes.toString('utf8'), ct: out.contentType });
+}
+
+/* ---- 4. plain blocks and pass-throughs are untouched ---- */
+{
+  const blocked = ask('https://ads.example/banner.js', 'script').r;
+  check(blocked && blocked.cancel === true && !blocked.redirectURL, 'a plain block is still { cancel: true }', blocked);
+  const through = ask('https://news.example/app.js', 'script').r;
+  check(through && Object.keys(through).length === 0, 'an unmatched request is still {}', through);
+}
+
+/* ---- 5. the stand-in's own request is never judged by the engine ---- */
+{
+  const to = ask('https://tags.example/gtm.js', 'script').r.redirectURL;
+  const before = engineCalls;
+  const { r, n } = ask(to, 'script');
+  check(n === 1 && r && Object.keys(r).length === 0, 'a request for the stand-in URL is let through as is', r);
+  check(engineCalls === before, 'the engine is not asked about the stand-in URL', engineCalls - before);
+}
+
+/* ---- 6. one URL per body, unknown keys 404, the counters ---- */
+{
+  const a = ask('https://tags.example/gtm.js?a=1', 'script').r.redirectURL;
+  const b = ask('https://tags.example/gtm.js?b=2', 'script').r.redirectURL;
+  check(a === b, 'the same body always gets the same stand-in URL', [a, b]);
+  const miss = standins.serve(S.PREFIX + '0123456789abcdef0123456789abcdef');
+  check(miss.status === 404, 'an unknown key is a 404, never someone else\'s body', miss.status);
+  const st = hooks.stats().standins;
+  check(st && st.rewritten >= 6 && st.entries === 3 && st.refused === 0 && !st.off, 'the hook stats count the stand-ins', st);
+}
+
+/* ---- 7. the scheme off: redirects are blocked and the reason is kept ---- */
+{
+  const off = S.createStandins();
+  off.setOff('its address scheme could not be registered (test)');
+  const r = off.rewrite({ redirectURL: 'data:application/javascript;base64,dm9pZCAwOw==' });
+  check(r && r.cancel === true && !r.redirectURL, 'with the scheme off a redirect becomes a block, never a data: URL', r);
+  check(off.stats().refused === 1 && /could not be registered/.test(off.stats().off), 'and the reason is kept for the shield', off.stats());
+}
+
+/* ---- 8. the store has a cap ---- */
+{
+  const capped = S.createStandins();
+  let last = null;
+  for (let i = 0; i <= S.MAX_ENTRIES; i++) last = capped.rewrite({ redirectURL: 'data:text/plain;base64,' + Buffer.from('x' + i).toString('base64') });
+  check(last && last.cancel === true && capped.stats().entries === S.MAX_ENTRIES, 'past the cap a new body is blocked, the store stops growing', capped.stats());
+}
+
+/* ---- 9. parseDataUrl, both shapes ---- */
+{
+  const b = S.parseDataUrl('data:application/javascript;base64,' + Buffer.from('a=1').toString('base64'));
+  check(b && b.contentType === 'application/javascript' && b.bytes.toString() === 'a=1', 'base64 data URL parsed', b && b.contentType);
+  const r = S.parseDataUrl('data:text/html;charset=utf-8,<p>a,b</p>');
+  check(r && r.contentType === 'text/html;charset=utf-8' && r.bytes.toString() === '<p>a,b</p>', 'raw data URL parsed at its first comma', r && r.bytes.toString());
+  check(S.parseDataUrl('https://x.example/') === null && S.parseDataUrl('data:nocomma') === null, 'non-data and broken URLs give null');
+}
+
+console.log('adblock-standins: ' + pass + ' passed, ' + fail + ' failed');
+process.exitCode = fail ? 1 : 0;

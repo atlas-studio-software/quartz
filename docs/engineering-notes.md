@@ -539,6 +539,21 @@ for pages and frames only, and the same holds on an Electron that refuses `types
 applies `$csp` to main frames only; frame responses still reach it so a later version that serves
 frames keeps working.
 
+**Redirect stand-ins.** A `$redirect=` rule swaps a blocked script for a harmless stand-in from the
+engine's bundled resources (googletagmanager_gtm.js, google-analytics_analytics.js, ...), which
+define what the page calls (`ga`, `gtag`, `dataLayer.push`) and run its callbacks. Ghostery's adapter
+answers with `{ redirectURL: 'data:...' }`, and Chromium refuses a redirect from a page's request
+to a data: URL: the script's onerror fired, nothing ran and the page's calls threw, the same as a
+plain block. adblock-standins.js keeps the body the engine chose in a small in-memory map (keyed by
+a hash of the data: URL, capped at 512) and the hook redirects to `quartz-standin://s/<key>`
+instead: a scheme registered as privileged before `ready` (standard, secure, fetch, CORS, CSP
+bypass, so a page whose script-src lists only its analytics host still gets the stand-in) and
+served with `session.protocol.handle`. It serves only those bodies: nothing is fetched or read from
+disk, and an unknown key is a 404. Requests to the scheme are never judged by the engine. If the
+scheme can't be registered or served, redirects become plain blocks and the shield's hook line says
+why. tests/adblock-standins-test.js covers the hook and the store on a real engine;
+adblock-standin-e2e.js proves in a real Quartz that both stand-ins run, under a strict CSP too.
+
 **YouTube and scriptlets.** Clicking a video on YouTube is a same-document navigation, so the player
 is built from a fetch, not from a fresh document — which is why a reload always appeared to fix a
 player that would not start. The exception filters above were the first guess and were not the cause.
