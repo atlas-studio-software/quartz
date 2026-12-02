@@ -35,17 +35,17 @@ const SCHEME = 'quartz-standin';
 const PREFIX = SCHEME + '://s/';
 /*
  * Registered with protocol.registerSchemesAsPrivileged before app 'ready' (main.js). Each is
- * needed, and adblock-standin-e2e.js shows it by switching it off in a test profile:
+ * needed; adblock-standin-e2e.js switches the last two off in a test profile to show it:
  *   standard        a normal origin and URL parsing, so the privileges below apply at all
  *   secure          an https page loads it without a mixed-content refusal
  *   bypassCSP       a page whose script-src lists only its analytics host still runs the stand-in
- *   supportFetchAPI a fetch() / XHR the engine redirects (noop.json, noop.txt) can load it
- *   corsEnabled     ...across origins (every page is a different origin from the scheme)
- * plus the Access-Control-Allow-Origin: * header on every answer, for the same fetch() / XHR.
+ *   corsEnabled     a fetch() / XHR the engine redirects (noop.json, noop.txt) can load it
+ * Not set, because the e2e showed them unneeded: supportFetchAPI (the redirected fetch() / XHR
+ * worked without it) and an Access-Control-Allow-Origin header (likewise).
  */
-const PRIVILEGES = { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true };
-// Test profiles only (main.js): QUARTZ_TEST_STANDIN_DROP=<names> switches privileges / 'acao' off.
-const DROPPABLE = ['bypassCSP', 'supportFetchAPI', 'corsEnabled', 'acao'];
+const PRIVILEGES = { standard: true, secure: true, corsEnabled: true, bypassCSP: true };
+// Test profiles only (main.js): QUARTZ_TEST_STANDIN_DROP=<names> switches these privileges off.
+const DROPPABLE = ['bypassCSP', 'corsEnabled'];
 function dropList(raw) {
   return String(raw || '').split(',').map((s) => s.trim()).filter((s) => DROPPABLE.includes(s));
 }
@@ -85,11 +85,8 @@ function parseDataUrl(u) {
  * resource) would let any page ask "has some site already been served stand-in X?" and read the
  * answer from 200 vs 404. Only a page whose request was redirected learns the URL. The same body
  * keeps its key (keyByDataUrl), so the map stays one entry per resource.
- *
- * opts.acao = false leaves the Access-Control-Allow-Origin header off (test profiles only).
  */
-function createStandins(opts) {
-  const acao = !(opts && opts.acao === false);
+function createStandins() {
   const byKey = new Map();
   const keyByDataUrl = new Map();
   const stats = { rewritten: 0, served: 0, unknown: 0, refused: 0, off: '' };
@@ -137,7 +134,6 @@ function createStandins(opts) {
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store',
     };
-    if (acao) headers['Access-Control-Allow-Origin'] = '*';
     return new Response(out.bytes, { status: out.status, headers });
   }
 

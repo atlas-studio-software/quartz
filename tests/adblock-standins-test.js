@@ -225,19 +225,21 @@ for (const [label, url, body, type] of [
   check(f1 === f2 && f1 !== aUrl, 'one key per body in a store, and a new store draws a new one', [f1, f2, aUrl]);
 }
 
-/* ---- 11. the CORS header, and the test-only privilege switches ---- */
+/* ---- 11. the privileges, the answer's headers, and the test-only privilege switches ---- */
 if (typeof S.dropList !== 'function' || typeof S.privilegesWithout !== 'function') {
   check(false, 'adblock-standins.js exports dropList and privilegesWithout (the test-only privilege switches)');
 } else {
-  const withHdr = S.createStandins();
-  const u1 = withHdr.rewrite({ redirectURL: 'data:application/json;base64,' + Buffer.from('{}').toString('base64') }).redirectURL;
-  check(withHdr.handler({ url: u1 }).headers.get('access-control-allow-origin') === '*', 'answers carry Access-Control-Allow-Origin: * by default');
-  const noHdr = S.createStandins({ acao: false });
-  const u2 = noHdr.rewrite({ redirectURL: 'data:application/json;base64,' + Buffer.from('{}').toString('base64') }).redirectURL;
-  check(noHdr.handler({ url: u2 }).headers.get('access-control-allow-origin') === null, 'acao: false leaves it off (test profiles only)');
-  check(JSON.stringify(S.dropList('bypassCSP, corsEnabled,standard,bogus')) === '["bypassCSP","corsEnabled"]', 'only the named privileges (and acao) can be switched off; standard and secure never', S.dropList('bypassCSP, corsEnabled,standard,bogus'));
+  check(JSON.stringify(S.PRIVILEGES) === '{"standard":true,"secure":true,"corsEnabled":true,"bypassCSP":true}',
+    'the scheme asks for exactly standard, secure, corsEnabled and bypassCSP (the e2e showed supportFetchAPI unneeded)', S.PRIVILEGES);
+  const st = S.createStandins();
+  const u1 = st.rewrite({ redirectURL: 'data:application/json;base64,' + Buffer.from('{}').toString('base64') }).redirectURL;
+  const h = st.handler({ url: u1 }).headers;
+  check(h.get('access-control-allow-origin') === null && h.get('x-content-type-options') === 'nosniff',
+    'answers carry nosniff and no Access-Control-Allow-Origin (the e2e showed it unneeded)');
+  check(JSON.stringify(S.dropList('bypassCSP, corsEnabled,standard,supportFetchAPI,acao,bogus')) === '["bypassCSP","corsEnabled"]',
+    'only bypassCSP and corsEnabled can be switched off; standard and secure never', S.dropList('bypassCSP, corsEnabled,standard,supportFetchAPI,acao,bogus'));
   const p = S.privilegesWithout(['bypassCSP']);
-  check(p.bypassCSP === false && p.standard && p.secure && p.supportFetchAPI && p.corsEnabled && S.PRIVILEGES.bypassCSP === true, 'privilegesWithout changes a copy only', p);
+  check(p.bypassCSP === false && p.standard && p.secure && p.corsEnabled && S.PRIVILEGES.bypassCSP === true, 'privilegesWithout changes a copy only', p);
 }
 
 /* ---- 12. only an engine $redirect answer can add to the map ---- */

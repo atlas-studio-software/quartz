@@ -18,7 +18,7 @@ require('./tools/lowcpu-optional.js');   // first: one capped browser at a time
 //                    a local TLS server; https -> quartz-standin: must be followed), fetch() + XHR
 //                    redirects all work; and a page on another site asking for the stand-in URL it could compute
 //                    from the public resource body (the old sha256 key) gets no 200
-//   no-<privilege>   QUARTZ_TEST_STANDIN_DROP=<privilege> (test profiles only): the case that needs
+//   no-bypassCSP / no-corsEnabled   QUARTZ_TEST_STANDIN_DROP=<privilege> (test profiles only): the case that needs
 //                    it must fail and the plain page must still work -- which is why it is there
 //
 // Kills only the processes it started (command line carries --profile-name=zl-standin), never /T.
@@ -117,10 +117,10 @@ const fetchOk = (r) => !!r && r.fetch && r.fetch.standin === true && r.xhr === '
 
 const PHASES = [
   { name: 'full', drop: '' },
+  // supportFetchAPI and an Access-Control-Allow-Origin header were tried the same way and made no
+  // difference (the redirected fetch() / XHR loaded without them), so the scheme has neither.
   { name: 'no-bypassCSP', drop: 'bypassCSP' },
-  { name: 'no-supportFetchAPI', drop: 'supportFetchAPI' },
   { name: 'no-corsEnabled', drop: 'corsEnabled' },
-  { name: 'no-acao', drop: 'acao' },
 ].filter((p) => !ONLY.length || ONLY.includes(p.name));
 
 let server = null;

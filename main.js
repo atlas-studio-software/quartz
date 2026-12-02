@@ -3040,10 +3040,10 @@ const standinMod = require('./adblock-standins');
 const STANDIN_SCHEME = standinMod.SCHEME;
 // $redirect stand-ins are served from their own scheme, not data: URLs (adblock-standins.js). A
 // scheme's privileges can only be registered before 'ready', and only in one call for the app.
-// QUARTZ_TEST_STANDIN_DROP (test profiles only, never read otherwise) switches named privileges
-// or the CORS header off, so adblock-standin-e2e.js can show what each one is for.
+// QUARTZ_TEST_STANDIN_DROP (test profiles only, never read otherwise) switches bypassCSP or
+// corsEnabled off, so adblock-standin-e2e.js can show what each one is for.
 const standinDrop = process.argv.includes('--test-profile') ? standinMod.dropList(process.env.QUARTZ_TEST_STANDIN_DROP) : [];
-const adblockStandins = standinMod.createStandins({ acao: !standinDrop.includes('acao') });
+const adblockStandins = standinMod.createStandins();
 try {
   require('electron').protocol.registerSchemesAsPrivileged([{ scheme: STANDIN_SCHEME, privileges: standinMod.privilegesWithout(standinDrop) }]);
 } catch (err) {

@@ -550,8 +550,9 @@ at 512) under a RANDOM key (16 bytes, one per body for the session) and the hook
 site, and a key any page could compute from the engine's public resources would let it ask "was
 some site already served stand-in X?" and read 200 vs 404. The scheme is registered as privileged
 before `ready` (standard, secure, CSP bypass so a page whose script-src lists only its analytics
-host still gets the stand-in, fetch and CORS plus an `Access-Control-Allow-Origin: *` answer so a
-redirected fetch()/XHR gets its noop body) and served with `session.protocol.handle`. It serves
+host still gets the stand-in, CORS so a redirected fetch()/XHR gets its noop body; the e2e showed
+supportFetchAPI and an `Access-Control-Allow-Origin` header unneeded, so neither is set; it works
+from https pages too) and served with `session.protocol.handle`. It serves
 only those bodies: nothing is fetched or read from disk, and an unknown key is a 404. Requests to
 the scheme are never judged by the engine. If the scheme can't be registered or served, redirects
 become plain blocks and the shield's hook line says why. tests/adblock-standins-test.js covers the
