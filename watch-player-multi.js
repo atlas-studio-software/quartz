@@ -198,7 +198,9 @@
     var embed = v && v.embed ? s.url : '';
     var watchUrl = embed ? (x.watchUrl || YT().pageUrl(v)) : '';
     // converted: nothing left for toEmbed() to do (an embed already, or a tile from the start).
-    s._mv = { embed: embed, watchUrl: watchUrl, limit: '', muted: false, q: '', pageTitle: '', timers: [], limitIn: false, converted: !!embed || !!s.multi, check: '' };
+    // ready: the tile's current page reached dom-ready (its scripts can be asked). Not s.wcId: the layer
+    // knows the guest id from attach on (watch-player.js adopts it there), before the page can answer.
+    s._mv = { embed: embed, watchUrl: watchUrl, limit: '', muted: false, q: '', pageTitle: '', timers: [], limitIn: false, converted: !!embed || !!s.multi, check: '', ready: false };
     var head = el('div', 'mv-head');
     var num = el('span', 'mv-num', '');
     var mark = el('span', 'wp-mark mv-mark');
@@ -233,10 +235,11 @@
     CTX = ctx;
     v.addEventListener('dom-ready', function () {
       if (s.view !== v) return;
+      s._mv.ready = true;
       applyAudio();
       if (isMulti()) { armPage(s); if (!s._mv.converted) toEmbed(s); }
     });
-    v.addEventListener('did-start-loading', function () { if (s.view === v) s._mv.limitIn = false; });
+    v.addEventListener('did-start-loading', function () { if (s.view === v) { s._mv.limitIn = false; s._mv.ready = false; } });
     // A new page in the tile (he freed a device and it reloaded, or it moved on): the old refusal was
     // about the old page and goes from the header. If the limit still holds, the new page says so
     // again and the fresh watch reports it. (It used to stay in the header for good.)
@@ -270,7 +273,7 @@
 
   /** The page's own script: the stream-limit watch (multiview only). */
   function armPage(s) {
-    if (!s.view || s._mv.limitIn || s.wcId === null) return;   // before dom-ready: the dom-ready handler arms it
+    if (!s.view || s._mv.limitIn || !s._mv.ready) return;   // before dom-ready: the dom-ready handler arms it
     // Not on YouTube: it has no stream limit to report, and its watch page (a tile's fallback from the
     // embed) is full of other people's text -- a title or comment saying "too many people" showed in the
     // header as YouTube refusing a stream.
@@ -333,7 +336,7 @@
       paintHead(s);
       if (multi) {
         armPage(s);
-        if (!s._mv.converted && s.wcId !== null) toEmbed(s);
+        if (!s._mv.converted && s._mv.ready) toEmbed(s);
       }
       applyQuality(s);
     }
