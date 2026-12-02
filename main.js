@@ -3036,12 +3036,16 @@ app.on('certificate-error', (_event, _contents, url, _error, _certificate, callb
 const { ElectronBlocker, NetworkFilter } = require('@ghostery/adblocker-electron');
 const adblockRefresh = require('./adblock-refresh');
 const { createAdblockHooks } = require('./adblock-hooks');
-const { createStandins, SCHEME: STANDIN_SCHEME, PRIVILEGES: STANDIN_PRIVILEGES } = require('./adblock-standins');
+const standinMod = require('./adblock-standins');
+const STANDIN_SCHEME = standinMod.SCHEME;
 // $redirect stand-ins are served from their own scheme, not data: URLs (adblock-standins.js). A
 // scheme's privileges can only be registered before 'ready', and only in one call for the app.
-const adblockStandins = createStandins();
+// QUARTZ_TEST_STANDIN_DROP (test profiles only, never read otherwise) switches named privileges
+// or the CORS header off, so adblock-standin-e2e.js can show what each one is for.
+const standinDrop = process.argv.includes('--test-profile') ? standinMod.dropList(process.env.QUARTZ_TEST_STANDIN_DROP) : [];
+const adblockStandins = standinMod.createStandins({ acao: !standinDrop.includes('acao') });
 try {
-  require('electron').protocol.registerSchemesAsPrivileged([{ scheme: STANDIN_SCHEME, privileges: STANDIN_PRIVILEGES }]);
+  require('electron').protocol.registerSchemesAsPrivileged([{ scheme: STANDIN_SCHEME, privileges: standinMod.privilegesWithout(standinDrop) }]);
 } catch (err) {
   adblockStandins.setOff('its address scheme could not be registered (' + ((err && err.message) || 'error') + ')');
 }

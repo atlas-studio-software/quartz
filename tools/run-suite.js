@@ -125,6 +125,7 @@ const TESTS = [
   { name: 'adblock-refresh-e2e', file: 'adblock-refresh-e2e.js', e2e: true },
   // A $redirect stand-in (gtm.js / analytics.js) really runs in a page, strict CSP included, and the page's
   // ga() / gtag() / dataLayer.push() don't throw: served from the quartz-standin: scheme, not a refused data: URL.
+  // fetch()/XHR noops too; no other site can probe a computed key; each privilege off in turn shows its use.
   { name: 'adblock-standin-e2e', file: 'adblock-standin-e2e.js', e2e: true },
   { name: 'procfind', file: 'procfind-harness.js' },
   // What notes-pane-main.js asks notes-reader.ps1 for (probe forces a walk) and the gate-off reason.

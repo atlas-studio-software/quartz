@@ -33,8 +33,27 @@ const crypto = require('crypto');
 
 const SCHEME = 'quartz-standin';
 const PREFIX = SCHEME + '://s/';
-// Registered with protocol.registerSchemesAsPrivileged before app 'ready' (main.js).
+/*
+ * Registered with protocol.registerSchemesAsPrivileged before app 'ready' (main.js). Each is
+ * needed, and adblock-standin-e2e.js shows it by switching it off in a test profile:
+ *   standard        a normal origin and URL parsing, so the privileges below apply at all
+ *   secure          an https page loads it without a mixed-content refusal
+ *   bypassCSP       a page whose script-src lists only its analytics host still runs the stand-in
+ *   supportFetchAPI a fetch() / XHR the engine redirects (noop.json, noop.txt) can load it
+ *   corsEnabled     ...across origins (every page is a different origin from the scheme)
+ * plus the Access-Control-Allow-Origin: * header on every answer, for the same fetch() / XHR.
+ */
 const PRIVILEGES = { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, bypassCSP: true };
+// Test profiles only (main.js): QUARTZ_TEST_STANDIN_DROP=<names> switches privileges / 'acao' off.
+const DROPPABLE = ['bypassCSP', 'supportFetchAPI', 'corsEnabled', 'acao'];
+function dropList(raw) {
+  return String(raw || '').split(',').map((s) => s.trim()).filter((s) => DROPPABLE.includes(s));
+}
+function privilegesWithout(drop) {
+  const p = Object.assign({}, PRIVILEGES);
+  for (const k of drop || []) if (k in p) p[k] = false;
+  return p;
+}
 // The engine has well under a hundred redirect resources; the cap only guards a runaway.
 const MAX_ENTRIES = 512;
 
@@ -55,27 +74,35 @@ function parseDataUrl(u) {
   return { contentType: meta || 'text/plain', bytes };
 }
 
-function keyOf(dataUrl) {
-  return crypto.createHash('sha256').update(dataUrl).digest('hex').slice(0, 32);
-}
-
 /**
  * The store behind the scheme.
  *   rewrite(response) -> the response Electron gets: a data: redirectURL becomes this scheme's URL
  *   serve(url)        -> { status, contentType, bytes } for protocol.handle
  *   setOff(reason)    -> the scheme could not be registered: rewrite() blocks instead, stats() says why
+ *
+ * Keys are random (16 bytes, per stored body, for the session), never derived from the body: the
+ * map is shared by every site, so a key anyone could compute (a hash of the engine's public
+ * resource) would let any page ask "has some site already been served stand-in X?" and read the
+ * answer from 200 vs 404. Only a page whose request was redirected learns the URL. The same body
+ * keeps its key (keyByDataUrl), so the map stays one entry per resource.
+ *
+ * opts.acao = false leaves the Access-Control-Allow-Origin header off (test profiles only).
  */
-function createStandins() {
+function createStandins(opts) {
+  const acao = !(opts && opts.acao === false);
   const byKey = new Map();
+  const keyByDataUrl = new Map();
   const stats = { rewritten: 0, served: 0, unknown: 0, refused: 0, off: '' };
 
   function put(dataUrl) {
-    const key = keyOf(dataUrl);
-    if (!byKey.has(key)) {
+    let key = keyByDataUrl.get(dataUrl);
+    if (!key) {
       if (byKey.size >= MAX_ENTRIES) return '';
       const parsed = parseDataUrl(dataUrl);
       if (!parsed) return '';
+      key = crypto.randomBytes(16).toString('hex');
       byKey.set(key, parsed);
+      keyByDataUrl.set(dataUrl, key);
     }
     return PREFIX + key;
   }
@@ -105,15 +132,13 @@ function createStandins() {
   /** For protocol.handle: a Fetch Response. */
   function handler(request) {
     const out = serve(request && request.url);
-    return new Response(out.bytes, {
-      status: out.status,
-      headers: {
-        'Content-Type': out.contentType,
-        'Access-Control-Allow-Origin': '*',
-        'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'no-store',
-      },
-    });
+    const headers = {
+      'Content-Type': out.contentType,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+    };
+    if (acao) headers['Access-Control-Allow-Origin'] = '*';
+    return new Response(out.bytes, { status: out.status, headers });
   }
 
   function setOff(reason) { stats.off = String(reason || 'not available'); }
@@ -125,4 +150,4 @@ function createStandins() {
   };
 }
 
-module.exports = { createStandins, parseDataUrl, SCHEME, PREFIX, PRIVILEGES, MAX_ENTRIES };
+module.exports = { createStandins, parseDataUrl, dropList, privilegesWithout, SCHEME, PREFIX, PRIVILEGES, DROPPABLE, MAX_ENTRIES };

@@ -205,5 +205,38 @@ for (const [label, url, body, type] of [
   check(S.parseDataUrl('https://x.example/') === null && S.parseDataUrl('data:nocomma') === null, 'non-data and broken URLs give null');
 }
 
+/* ---- 10. no cross-site probe: a key nobody was redirected to can't be computed ---- */
+{
+  const crypto = require('crypto');
+  // Site A's page is redirected to the gtm stand-in; site B never was, but knows the engine's
+  // public resource body and so its data: URL.
+  const aUrl = ask('https://tags.example/gtm.js?site=a', 'script').r.redirectURL;
+  const dataUrl = 'data:application/javascript;base64,' + Buffer.from(GTM_BODY).toString('base64');
+  const computed = S.PREFIX + crypto.createHash('sha256').update(dataUrl).digest('hex').slice(0, 32);
+  check(computed !== aUrl, 'the stand-in URL is not a hash of the body anyone could compute', { computed, aUrl });
+  check(standins.serve(computed).status === 404, 'site B asking for the computed key gets a 404, not "site A was served this"', standins.serve(computed).status);
+  const key = aUrl.slice(S.PREFIX.length);
+  check(/^[0-9a-f]{32}$/.test(key), 'the key is 32 hex characters (16 random bytes)', key);
+  check(standins.serve(S.PREFIX + crypto.randomBytes(16).toString('hex')).status === 404, 'a guessed key is a 404');
+  // Random per body, not per call: the same body keeps its key; a fresh store gives a new one.
+  const fresh = S.createStandins();
+  const f1 = fresh.rewrite({ redirectURL: dataUrl }).redirectURL;
+  const f2 = fresh.rewrite({ redirectURL: dataUrl }).redirectURL;
+  check(f1 === f2 && f1 !== aUrl, 'one key per body in a store, and a new store draws a new one', [f1, f2, aUrl]);
+}
+
+/* ---- 11. the CORS header, and the test-only privilege switches ---- */
+{
+  const withHdr = S.createStandins();
+  const u1 = withHdr.rewrite({ redirectURL: 'data:application/json;base64,' + Buffer.from('{}').toString('base64') }).redirectURL;
+  check(withHdr.handler({ url: u1 }).headers.get('access-control-allow-origin') === '*', 'answers carry Access-Control-Allow-Origin: * by default');
+  const noHdr = S.createStandins({ acao: false });
+  const u2 = noHdr.rewrite({ redirectURL: 'data:application/json;base64,' + Buffer.from('{}').toString('base64') }).redirectURL;
+  check(noHdr.handler({ url: u2 }).headers.get('access-control-allow-origin') === null, 'acao: false leaves it off (test profiles only)');
+  check(JSON.stringify(S.dropList('bypassCSP, corsEnabled,standard,bogus')) === '["bypassCSP","corsEnabled"]', 'only the named privileges (and acao) can be switched off; standard and secure never', S.dropList('bypassCSP, corsEnabled,standard,bogus'));
+  const p = S.privilegesWithout(['bypassCSP']);
+  check(p.bypassCSP === false && p.standard && p.secure && p.supportFetchAPI && p.corsEnabled && S.PRIVILEGES.bypassCSP === true, 'privilegesWithout changes a copy only', p);
+}
+
 console.log('adblock-standins: ' + pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;
