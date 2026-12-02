@@ -270,6 +270,8 @@ const TESTS = [
   { name: 'sports', file: 'tests/sports-test.js' },
   // Lumen multiview (watch-player-multi.js, watch-player-main.js): the tile embed, the simulated RAM, the keys.
   { name: 'watch-multi', file: 'tests/watch-multi-test.js' },
+  // Lumen's player is handed to main's guard at attach, before its first page parses (watch-player.js attachView).
+  { name: 'watch-adopt', file: 'tests/watch-adopt-test.js' },
   // Lumen's own play bar (watch-playerbar.js, watch-playerbar-page.js, watch/playerbar/*): the time format, the seek
   // maths, the key map, each adapter's menus, the page style (the ad UI kept), auto-hide and the fallback rules.
   { name: 'watch-playerbar', file: 'tests/watch-playerbar-test.js' },
