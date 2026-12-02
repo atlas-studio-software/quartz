@@ -432,6 +432,9 @@ const TESTS = [
   // Lumen leak-proof (watch-leak-e2e.js): every way out of a hosted page stays in the layer or is
   // counted; YouTube's full page vs the embed and "Full page"; the Settings count. Local fixtures only.
   { name: 'watch-leak-e2e', file: 'watch-leak-e2e.js', e2e: true, timeout: 420 },
+  // Lumen multiview and the mini-player (watch-multiview-e2e.js): add/expand/swap/remove tiles, the sound,
+  // the quality hint, the stream-limit sentence, the RAM guard and the four-tile cap. Local fixtures only.
+  { name: 'watch-multiview-e2e', file: 'watch-multiview-e2e.js', e2e: true, timeout: 420 },
   // Pinned score cards in a hidden instance against a local feed mock: goal, penalty, power play,
   // outage, restart; off-screen, never focused, muted (sounds counted, never played). ~4 min.
   { name: 'score-pins-e2e', file: 'score-pins-e2e.js', e2e: true, timeout: 600 },
