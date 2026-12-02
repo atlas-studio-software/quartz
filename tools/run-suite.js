@@ -123,6 +123,9 @@ const TESTS = [
   // The same in a real Quartz against a local list server: a failed refresh says why, then one swaps in;
   // and a no-referrer page is blocked until its host is allowlisted, then let through.
   { name: 'adblock-refresh-e2e', file: 'adblock-refresh-e2e.js', e2e: true },
+  // A page with a cross-origin and a same-origin iframe: the top page gets its own host's scriptlet and
+  // hiding CSS and never the frame host's; prints who asked (top vs sub frame) and what ran where.
+  { name: 'iframe-scriptlets-e2e', file: 'iframe-scriptlets-e2e.js', e2e: true },
   { name: 'procfind', file: 'procfind-harness.js' },
   // What notes-pane-main.js asks notes-reader.ps1 for (probe forces a walk) and the gate-off reason.
   { name: 'notes-pane', file: 'notes-pane-harness.js' },
