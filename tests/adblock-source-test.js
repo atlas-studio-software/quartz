@@ -160,19 +160,22 @@ if (typeof H.withPage === 'function') {
   check(false, 'adblock-hooks exports withPage');
 }
 
-/* ---- 6. the response hook judges the page too ($csp on a subframe) ---- */
+/* ---- 6. the response hook hands the engine the page too ---- */
+// Ghostery 2.18 applies $csp to top pages only (adblock-hooks-harness.js), so what is checked here is the
+// page the engine is given, on a spy engine: a frame's response carries its top page, a page load its own URL.
 {
-  const e2 = ElectronBlocker.parse(['||frames.example^$subdocument,csp=img-src https:'].concat(allowRulesFor('allowed.example')).join('\n'));
+  const seen = [];
+  const spy = { onHeadersReceived: (details, cb) => { seen.push(details.referrer); cb({}); } };
   const reg2 = { headers: null };
   const s2 = { webRequest: { onBeforeRequest: () => {}, onHeadersReceived: (f, fn) => { reg2.headers = fn; } }, registerPreloadScript: () => 'p', unregisterPreloadScript: () => {} };
-  const h2 = H.createAdblockHooks({ ipcMain, preloadPath: 'x', getBlocker: () => e2 });
+  const h2 = H.createAdblockHooks({ ipcMain, preloadPath: 'x', getBlocker: () => spy });
   h2.enable(s2);
-  let a;
-  reg2.headers({ id: 9001, url: 'https://frames.example/embed', resourceType: 'subFrame', referrer: '', frame: frameAt('https://allowed.example/'), responseHeaders: {} }, (r) => { a = r; });
-  check(a && !a.responseHeaders, 'a no-referrer allowlisted page: no $csp is added to its subframe', a);
-  let b;
-  reg2.headers({ id: 9002, url: 'https://frames.example/embed', resourceType: 'subFrame', referrer: '', frame: frameAt('https://plain.example/'), responseHeaders: {} }, (r) => { b = r; });
-  check(b && b.responseHeaders && /img-src https:/.test(String((b.responseHeaders['content-security-policy'] || [])[0])), 'a page that is not allowlisted: the subframe still gets the $csp', b);
+  const original = { id: 9001, url: 'https://frames.example/embed', resourceType: 'subFrame', referrer: '', frame: frameAt('https://allowed.example/'), responseHeaders: {} };
+  reg2.headers(original, () => {});
+  reg2.headers({ id: 9002, url: 'https://allowed.example/next', resourceType: 'mainFrame', referrer: '', frame: frameAt('https://old.example/'), responseHeaders: {} }, () => {});
+  check(seen[0] === 'https://allowed.example/', 'the response hook: a no-referrer subframe is judged against its top page', seen[0]);
+  check(seen[1] === 'https://allowed.example/next', 'the response hook: a page load is judged against its own URL', seen[1]);
+  check(original.referrer === '', 'the response hook: Electron\'s details object is left as it was', original.referrer);
   h2.disable();
 }
 
