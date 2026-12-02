@@ -160,7 +160,7 @@ run('watch-multiview-e2e', async ({ check, launch, say, profileDir }) => {
     };
     const viewRect = () => chrome.ev('(() => { const b = findWatchTab().viewEl.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; })()');
     const mstate = () => chrome.ev(MS);
-    const waitN = (n, ms) => chrome.waitFor(`(() => { const m = ${MS}; return m.n === ${n} && m.tiles.every((t) => t.wcId !== null) ? m : null; })()`, ms || 15000).catch(() => null);
+    const waitN = (n, ms) => chrome.waitFor(`(() => { const m = ${MS}; return m.n === ${n} && m.tiles.every((t) => t.wcId !== null && t.ready) ? m : null; })()`, ms || 15000).catch(() => null);
     const add = (url, service, title) => chrome.ev(`openInLumen(${JSON.stringify(url)}, { service: ${JSON.stringify(service)}, title: ${JSON.stringify(title)}, multi: true }), 1`);
     const muted = async () => { await sleep(400); return chrome.ev('[...document.querySelectorAll(".wp-layer webview")].map((v) => { try { return v.isAudioMuted(); } catch (e) { return null; } })'); };
     const why = async () => { const m = await mstate(); return { focus: (await chrome.ev(ST)).focus, meant: m.tiles.map((t) => t.muted), audio: m.tiles.map((t) => t.audio), actual: await muted(), note: (await chrome.ev(ST)).note }; };
@@ -203,7 +203,7 @@ run('watch-multiview-e2e', async ({ check, launch, say, profileDir }) => {
     const firstTitle = await g.ev(`(${anyYt}).find((c) => c.dataset.key === ${JSON.stringify(menu && menu.last && menu.last.key)})?._item.title || ''`).catch(() => '');
     const ap = await g.ev('(() => { const b = document.querySelectorAll(".tm-item")[1]; if (!b) return null; const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()');
     if (ap) { await mouse(g, 'mouseMoved', ap[0], ap[1]); await mouse(g, 'mousePressed', ap[0], ap[1]); await mouse(g, 'mouseReleased', ap[0], ap[1]); }
-    let m1 = await chrome.waitFor(`(() => { const m = ${MS}; return m.n === 1 && m.mini && m.tiles[0].wcId !== null ? m : null; })()`, 15000).catch(() => null);
+    let m1 = await chrome.waitFor(`(() => { const m = ${MS}; return m.n === 1 && m.mini && m.tiles[0].wcId !== null && m.tiles[0].ready ? m : null; })()`, 15000).catch(() => null);
     check(!!m1 && m1.pick === true, 'Add to multiview with nothing playing: it plays in a corner, waiting for the next pick', m1 && { n: m1.n, mini: m1.mini, pick: m1.pick });
     if (!m1) say('why no tile: ' + JSON.stringify({ menuAt: ap, player: await chrome.ev(`(() => { const s = WatchPlayer._state(); return { open: s.open, mode: s.mode, note: s.note, title: s.title, slots: (s.slots || []).map((x) => ({ url: String(x.url).slice(0, 90), wcId: x.wcId, svc: x.service })), multi: s.multi }; })()`).catch((e) => 'ev failed: ' + e.message), tabs: await chrome.ev('typeof tabs !== "undefined" ? tabs.map((t) => String(t.url).slice(0, 80)) : null').catch(() => null) }).slice(0, 1500));
     check(!(await g.ev('LumenTileMenu._state().open')), 'the menu closed after the click');

@@ -830,7 +830,7 @@
       box: l.el ? r(l.el) : null,
       tiles: l.slots.map(function (s, i) {
         var x = s._mv || {};
-        return { pos: i, wcId: s.wcId, service: s.service, url: s.url, embed: !!x.embed, muted: !!x.muted, audio: s.tile.classList.contains('mv-audio'),
+        return { pos: i, wcId: s.wcId, ready: !!x.ready, service: s.service, url: s.url, embed: !!x.embed, muted: !!x.muted, audio: s.tile.classList.contains('mv-audio'),
           limit: x.limit || '', q: x.q || '', qAnswer: x.qAnswer || '', check: x.check || '', rect: r(s.tile),
           head: x.els ? x.els.head.textContent : '', headShown: x.els ? x.els.head.offsetParent !== null : false };
       })
