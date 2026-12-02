@@ -216,7 +216,9 @@ function makeRow(opts) {
     const L = layout(chip);
     const m = parseTransform(computed(chip) === 'none' ? '' : computed(chip));
     const cx = L.left + L.width / 2, cy = L.top + L.height / 2;
-    return R(cx + m.sx * (r.left - cx) + m.tx, cy + m.sy * (r.top - cy) + m.ty, m.sx * r.width, m.sy * r.height);
+    // chip.glide { x, y }: a `translate` under way (app.js stripGlide, .tab.is-born), drawn on top of the transform
+    const gx = chip.glide ? chip.glide.x : 0, gy = chip.glide ? chip.glide.y : 0;
+    return R(cx + m.sx * (r.left - cx) + m.tx + gx, cy + m.sy * (r.top - cy) + m.ty + gy, m.sx * r.width, m.sy * r.height);
   }
   const n = o.chips == null ? 5 : o.chips;
   for (let i = 0; i < n; i++) {
@@ -259,11 +261,14 @@ function makeRow(opts) {
     innerWidth: 1280,
     matchMedia: () => ({ matches: !!o.reduce }),
     requestAnimationFrame: (fn) => { raf.push(fn); return raf.length; },
-    getComputedStyle: (el) => ({ transform: el.classList && el.classList.contains('tab') ? computed(el) : (el.style.transform || 'none'), columnGap: '0', paddingLeft: '0' }),
+    getComputedStyle: (el) => ({ transform: el.classList && el.classList.contains('tab') ? computed(el) : (el.style.transform || 'none'),
+      translate: el.glide ? el.glide.x + 'px ' + el.glide.y + 'px' : 'none', columnGap: '0', paddingLeft: '0' }),
     addEventListener() {},
   };
   strip.addEventListener = (t, fn) => { if (t === 'scroll') kit.scrollListeners.push(fn); };
-  class MO { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() {} }
+  // each observer keeps what it observes, so kit.mutateAttr() can deliver an attribute change only to the observers
+  // a real browser would tell (kit.mutate() still calls every one)
+  class MO { constructor(fn) { this.fn = fn; this.on = []; observers.push(this); } observe(target, opts) { this.on.push({ target, opts: opts || {} }); } disconnect() { this.on = []; } }
   class RO { constructor(fn) { this.fn = fn; } observe() {} disconnect() {} }
   const ctx = { window: win, document: doc, self: win, MutationObserver: MO, ResizeObserver: RO, console };
   vm.createContext(ctx);
@@ -289,6 +294,18 @@ function makeRow(opts) {
     }
   };
   kit.mutate = () => { for (const ob of observers) ob.fn([]); };
+  // an attribute `name` of `el` changed: only the observers watching it (el itself, or an ancestor with subtree)
+  // with attributes on and `name` in their filter (or no filter) hear of it. -> how many did.
+  kit.mutateAttr = (el, name) => {
+    let told = 0;
+    const isUnder = (anc, e) => { for (let p = e; p; p = p.parentNode) if (p === anc) return true; return false; };
+    for (const ob of observers) {
+      const hit = ob.on.some(({ target, opts }) => (target === el || (opts.subtree && isUnder(target, el)))
+        && (opts.attributes || opts.attributeFilter) && (!opts.attributeFilter || opts.attributeFilter.includes(name)));
+      if (hit) { told++; ob.fn([{ type: 'attributes', target: el, attributeName: name }]); }
+    }
+    return told;
+  };
   kit.activate = (chip) => { for (const c of chips) c.classList.remove('active'); chip.classList.add('active'); };
   kit.moveTo = (chip, index) => { const rest = chipEls().filter((c) => c !== chip); strip.insertBefore(chip, rest[index] || null); };
   kit.scrollTo = (v) => { strip.scrollLeft = v; for (const fn of kit.scrollListeners) fn({}); };

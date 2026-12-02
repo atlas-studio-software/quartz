@@ -129,6 +129,26 @@
   }
 
   /**
+   * A chip's computed `translate` ('none', '10px', '10px 6px', '10px 6px 0px'
+   * as getComputedStyle gives it) -> { x, y } in px; null for none, zero or
+   * anything unreadable. It is the motion that moves a chip without moving
+   * its slot and always ends at 0: app.js stripGlide (the chips closing a
+   * gap glide there) and chrome.css .tab.is-born (a new tab's 6 px rise).
+   * The highlight is placed where that motion ENDS, so it never stays where
+   * a chip was drawn mid-glide.
+   */
+  function glideShift(str) {
+    var t = String(str == null ? '' : str).trim();
+    if (!t || t === 'none') return null;
+    var p = t.split(/\s+/);
+    var x = /^-?[\d.]+px$/.test(p[0]) ? parseFloat(p[0]) : NaN;
+    var y = p.length > 1 ? (/^-?[\d.]+px$/.test(p[1]) ? parseFloat(p[1]) : NaN) : 0;
+    if (!isFinite(x) || !isFinite(y)) return null;
+    if (Math.abs(x) < 0.05 && Math.abs(y) < 0.05) return null;
+    return { x: x, y: y };
+  }
+
+  /**
    * The slot a chip holds in the row: its drawn box (getBoundingClientRect)
    * with its transform s (chipShift: a scale about the chip's centre, CSS's
    * default origin, then the shift) taken off. -> { left, top, width, height }.
@@ -215,7 +235,7 @@
 
   var pure = { PAD: PAD, UL_W: UL_W, BAR_MAX: BAR_MAX, ISL_AIR: ISL_AIR, BAR_END: BAR_END, IN_BAR: IN_BAR,
     span: span, underlineX: underlineX, indMove: indMove, barBox: barBox, inBar: inBar, toolsOf: toolsOf, seats: seats,
-    chipShift: chipShift, slotOf: slotOf, followOf: followOf, followCss: followCss, unfollow: unfollow };
+    chipShift: chipShift, slotOf: slotOf, followOf: followOf, followCss: followCss, unfollow: unfollow, glideShift: glideShift };
   if (typeof document === 'undefined' || typeof window === 'undefined') return pure;
 
   var reduce = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
@@ -398,8 +418,12 @@
     var sl = syncTrack();
     var o = { left: sr.left - sl, top: sr.top };
     // in a drag the chip is drawn off its slot by its own transform: place on the slot, the follow layer does the rest
-    var s = drag ? chipShift(window.getComputedStyle(chip).transform) : null;
-    var slot = slotOf(cr, s), k = s ? s.a : 1;
+    var ccs = window.getComputedStyle(chip);
+    var s = drag ? chipShift(ccs.transform) : null;
+    // a glide or a new tab's rise under way (translate, always ending at 0): place where it ends
+    var g = glideShift(ccs.translate);
+    var settled = g ? { left: cr.left - g.x, top: cr.top - g.y, width: cr.width, height: cr.height } : cr;
+    var slot = slotOf(settled, s), k = s ? s.a : 1;
     var to = { x: slot.left - o.left, y: slot.top - o.top, w: slot.width, h: slot.height };
     var title = chip.querySelector('.tab-title');
     var ux = null;
@@ -487,6 +511,12 @@
     if (tabstrip) mo.observe(tabstrip, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
     if (navrow) mo.observe(navrow, { childList: true, attributes: true, subtree: true, attributeFilter: ['hidden'] });
     if (titlebar) mo.observe(titlebar, { childList: true });
+    // tabfit.js fits the chips by the strip's OWN --tab-fit-w (its style) and data-fit: every chip after the
+    // first narrowed one moves, while the strip's box and the chips' classes stay the same, so neither the
+    // observer above nor the ResizeObserver below hears of it. A second observer, on the strip alone (not its
+    // subtree: a drag writes the chips' style every frame), so the first one's options stay as they are.
+    var fitMo = new MutationObserver(queue);
+    if (tabstrip) fitMo.observe(tabstrip, { attributes: true, attributeFilter: ['style', 'data-fit'] });
   }
   if (typeof ResizeObserver === 'function') {
     var ro = new ResizeObserver(queue);
