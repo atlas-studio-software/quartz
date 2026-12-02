@@ -79,9 +79,15 @@ function recorder(cdp) {
 }
 
 
-async function quartzPass(pass, launch, check, say, dirName) {
+async function quartzPass(pass, launch, check, say, dirName, profileDir) {
   const dir = path.join(OUT, dirName || pass);
   fs.mkdirSync(dir, { recursive: true });
+  // Every pass starts on an EMPTY profile. The harness has one profile for the whole run, and the off pass's
+  // setEnabled(false) is saved in it: without this, every later on and nodrm pass ran with the blocker off.
+  for (let i = 0; i < 10 && profileDir && fs.existsSync(profileDir); i++) {
+    try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch (e) { await sleep(400); }
+  }
+  check(!profileDir || !fs.existsSync(profileDir), pass + ': starts on a fresh profile', profileDir);
   // nodrm: the ad blocker on, and no DRM page watcher (drm-main.js, QUARTZ_TEST_NO_DRM_WATCH, test runs only)
   const q = await launch({ cdp: PORT, env: pass === 'nodrm' ? { QUARTZ_TEST_NO_DRM_WATCH: '1' } : {} });
   const c = q.chrome;
@@ -89,9 +95,14 @@ async function quartzPass(pass, launch, check, say, dirName) {
     await c.ev('window.api.adblock.setEnabled(false), 1');
     await sleep(1500);
   }
-  const ab = await c.ev('window.api.adblock.state()').catch((e) => ({ error: e.message }));
+  // A fresh profile downloads the lists first: an on or nodrm pass waits (up to 60 s) until the blocker is ready.
+  let ab = await c.ev('window.api.adblock.state()').catch((e) => ({ error: e.message }));
+  for (let i = 0; i < 60 && pass !== 'off' && !(ab && ab.ready); i++) {
+    await sleep(1000);
+    ab = await c.ev('window.api.adblock.state()').catch((e) => ({ error: e.message }));
+  }
   say(pass + ': ad blocker ' + JSON.stringify(ab));
-  check(pass === 'off' ? ab && ab.enabled === false : ab && ab.enabled === true, pass + ': the ad blocker is ' + (pass === 'off' ? 'off' : 'on'), ab);
+  check(pass === 'off' ? ab && ab.enabled === false : ab && ab.enabled === true && ab.ready === true, pass + ': the ad blocker is ' + (pass === 'off' ? 'off' : 'on and ready'), ab);
   const results = [];
   const visit = async (url, tag) => {
     const name = siteName(url);
@@ -216,7 +227,7 @@ function rulesPass(check, say) {
 
 module.exports = { recorder, SITES };
 if (require.main === module) {
-  run('site-sweep', async ({ check, launch, say }) => {
+  run('site-sweep', async ({ check, launch, say, profileDir }) => {
     fs.mkdirSync(OUT, { recursive: true });
     const tally = {};   // pass -> site -> { ok, n }
     for (let round = 1; round <= REPEAT; round++) {
@@ -225,7 +236,7 @@ if (require.main === module) {
         let recs = [];
         if (pass === 'control') recs = await controlPass(check, say, dir);
         else if (pass === 'rules') await rulesPass(check, say);
-        else recs = await quartzPass(pass, launch, check, say, dir);
+        else recs = await quartzPass(pass, launch, check, say, dir, profileDir);
         for (const r of recs || []) {
           if (r.pass && r.pass !== pass) continue;
           const t = ((tally[pass] = tally[pass] || {})[r.site] = tally[pass][r.site] || { ok: 0, n: 0 });
