@@ -381,20 +381,30 @@ async function ctrlAltW(chrome) {
 const WATCH_TABS = 'tabs.filter((t) => t && isWatchUrl(t.url))';
 const ACTIVE_IS_WATCH = '(() => { const w = findWatchTab(); return !!w && activeTabId === w.id; })()';
 
-/** Retry the way a user does: the pill's own Retry, else its popover's Retry / Read now. */
-/** WATCH_E2E_PILL_GAP: take the pill's box away (a style rule survives the strip's rebuilds). */
+/*
+ * WATCH_E2E_PILL_GAP: take the pill's box away. watch.html's CSP (style-src file:) refuses an inline
+ * <style>, so the rule goes in as a constructed stylesheet (document.adoptedStyleSheets), which
+ * that directive does not block; a stylesheet rule also survives the strip's rebuilds. The fault
+ * says whether it took (the pill's box right after), so a switch that does nothing can't pass unseen.
+ */
+const PILL_GAP_RULE = (id) => '#pills .sp[data-svc="' + id + '"] { display: none !important; }';
+const pillGapOff = `(() => { const s = window.__e2ePillGap; if (s) { document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== s); window.__e2ePillGap = null; }
+  return 1; })()`;
 async function pillGap(g, id, say) {
   if (!PILL_GAP || PILL_GAP.id !== id) return;
-  say('[fault] WATCH_E2E_PILL_GAP: ' + id + "'s pill has no box for " + (PILL_GAP.ms < 0 ? 'the whole press' : PILL_GAP.ms + ' ms'));
-  await g.ev(`(() => { let s = document.getElementById('e2e-pill-gap');
-    if (!s) { s = document.createElement('style'); s.id = 'e2e-pill-gap'; document.head.appendChild(s); }
-    s.textContent = '#pills .sp[data-svc=${JSON.stringify(id)}] { display: none !important; }';
-    ${PILL_GAP.ms >= 0 ? 'setTimeout(() => { s.textContent = \'\'; }, ' + PILL_GAP.ms + ');' : ''}
-    return 1; })()`).catch(() => 0);
+  const took = await g.ev(`(() => { ${pillGapOff};
+    const sh = new CSSStyleSheet(); sh.replaceSync(${JSON.stringify(PILL_GAP_RULE(id))});
+    window.__e2ePillGap = sh; document.adoptedStyleSheets = [...document.adoptedStyleSheets, sh];
+    ${PILL_GAP.ms >= 0 ? 'setTimeout(() => { ' + pillGapOff + '; }, ' + PILL_GAP.ms + ');' : ''}
+    const e = document.querySelector(${JSON.stringify('#pills .sp[data-svc="' + id + '"] .sp-main')});
+    const b = e && e.getBoundingClientRect();
+    return !e ? 'in effect (no button)' : (!b.width || !b.height) ? 'in effect (box ' + b.width + 'x' + b.height + ')' : 'NOT in effect: the button still has a ' + Math.round(b.width) + 'x' + Math.round(b.height) + ' box'; })()`)
+    .catch((e) => 'could not be applied: ' + String((e && e.message) || e).slice(0, 160));
+  say('[fault] WATCH_E2E_PILL_GAP: ' + id + "'s pill has no box for " + (PILL_GAP.ms < 0 ? 'the whole press' : PILL_GAP.ms + ' ms') + ': ' + took);
 }
 async function pillGapEnd(g) {
   if (!PILL_GAP) return;
-  await g.ev(`(() => { const s = document.getElementById('e2e-pill-gap'); if (s) s.textContent = ''; return 1; })()`).catch(() => 0);
+  await g.ev(pillGapOff).catch(() => 0);
 }
 
 /*
@@ -427,6 +437,7 @@ const pillWhy = (id) => `(() => { const id = ${JSON.stringify(id)};
     body: document.body.className, pop: !!(pop && !pop.hidden), view: [innerWidth, innerHeight],
     svc: s && { state: s.state, reading: s.reading, queued: s.queued, paused: s.paused } }; })()`;
 
+/** Retry the way a user does: the pill's own Retry, else its popover's Retry / Read now. */
 async function retry(g, id) {
   const box = await boxWithin(g, '#pills .sp[data-svc="' + id + '"] .sp-main', PRESS_WAIT_MS);
   if (!box.ok) {
