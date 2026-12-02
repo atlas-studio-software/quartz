@@ -190,6 +190,8 @@ const TESTS = [
   { name: 'tabind-clip', file: 'tests/tabind-clip-test.js' },
   // ...and a slide under way moves with the strip's scroll (tabfit's reveal) and ends on its tab (the track layer).
   { name: 'tabind-scroll', file: 'tests/tabind-scroll-test.js' },
+  // The highlight ends on the active chip after tabfit re-fits the chips, mid-glide and mid-rise (islands.js).
+  { name: 'tabind-fit', file: 'tests/tabind-fit-test.js' },
   // The tab row's animations, byte for byte as before the highlight fixes: slide, FLIP, underline, lift-in, sink, drag, arrival.
   { name: 'tab-motion-pin', file: 'tests/tab-motion-pin-test.js' },
   // The public tree names no real user's folder: C:\Users\<name> paths carry placeholders only (CLAUDE.md).
