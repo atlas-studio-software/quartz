@@ -14,8 +14,9 @@ require('./tools/lowcpu-optional.js');   // first: one capped browser at a time
 // goes to the quartz-standin: scheme and the same body is served from memory.
 //
 // Phases, one Quartz launch each:
-//   full             every privilege on: plain page, strict-CSP page, fetch() + XHR redirects all
-//                    work; and a page on another site asking for the stand-in URL it could compute
+//   full             every privilege on: plain page, strict-CSP page, an https page (a mapped host on
+//                    a local TLS server; https -> quartz-standin: must be followed), fetch() + XHR
+//                    redirects all work; and a page on another site asking for the stand-in URL it could compute
 //                    from the public resource body (the old sha256 key) gets no 200
 //   no-<privilege>   QUARTZ_TEST_STANDIN_DROP=<privilege> (test profiles only): the case that needs
 //                    it must fail and the plain page must still work -- which is why it is there
@@ -27,8 +28,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const https = require('https');
 const { spawn, execFileSync } = require('child_process');
 const { serve, Cdp, sleep, APP } = require('./tests/e2e-kit');
+const { make: makeCert } = require('./tests/selfsigned');
 const { OFFSCREEN_ARGS, startWatcher } = require('./testwatch');
 const W = require('./adblock-build-worker');
 
@@ -121,9 +124,16 @@ const PHASES = [
 ].filter((p) => !ONLY.length || ONLY.includes(p.name));
 
 let server = null;
+let tlsServer = null;
 const reports = {};
+// The https page: a real-looking host mapped onto the local TLS server (--host-resolver-rules), its
+// throwaway in-memory certificate trusted by this test instance only, by key hash on its own command
+// line (--ignore-certificate-errors-spki-list, see tests/selfsigned.js). No app code is involved.
+const TLS_HOST = 'news.quartz-standin-test.example';
+const cert = makeCert({ hosts: [TLS_HOST], days: 1 });
+let tlsArgs = [];
 
-async function phase(ph, BASE, PROBE_BASE) {
+async function phase(ph, BASE, PROBE_BASE, HTTPS_BASE) {
   let child = null, chrome = null, watcher = null;
   const tag = (t) => ph.name + ':' + t;
   try {
@@ -143,7 +153,7 @@ async function phase(ph, BASE, PROBE_BASE) {
       QUARTZ_ADBLOCK_REFRESH_DELAY: '600000',
       QUARTZ_TEST_STANDIN_DROP: ph.drop,
     });
-    child = spawn(ELECTRON, ['.', '--remote-debugging-port=' + CDP, '--test-profile', '--profile-name=' + PROFILE, ...OFFSCREEN_ARGS],
+    child = spawn(ELECTRON, ['.', '--remote-debugging-port=' + CDP, '--test-profile', '--profile-name=' + PROFILE, ...tlsArgs, ...OFFSCREEN_ARGS],
       { cwd: APP, stdio: 'ignore', env });
     let gone = false;
     const exitP = new Promise((r) => child.on('exit', () => { gone = true; r(); }));
@@ -171,6 +181,12 @@ async function phase(ph, BASE, PROBE_BASE) {
 
     if (ph.name === 'full') {
       check(ok(plain), tag('plain page: both stand-ins load and run, the page\'s calls and callbacks work'), plain);
+      // An https page: Chromium must follow https -> quartz-standin: for a page script.
+      const sec = await open(HTTPS_BASE + '/secure.html', 'https');
+      say(ph.name + ': https ' + JSON.stringify(sec));
+      check(!!sec, tag('the https page itself loaded and reported back (certificate trusted by this test instance)'), sec);
+      check(ok(sec), tag('https page: Chromium follows the https -> quartz-standin: redirect, both stand-ins run, calls and callbacks work'), sec);
+      check(tlsServer.hits('/gtm.js') === 0 && tlsServer.hits('/analytics.js') === 0, tag('the https page\'s blocked scripts never reached its server'), { gtm: tlsServer.hits('/gtm.js'), ga: tlsServer.hits('/analytics.js') });
       check(ok(csp), tag('strict script-src CSP page: the same'), csp);
       check(fetchOk(fx), tag('fetch() and XHR redirected to noop stand-ins get them (200, the stand-in body)'), fx);
       check(server.hits('/gtm.js') === 0 && server.hits('/analytics.js') === 0 && server.hits('/data.json') === 0 && server.hits('/data.txt') === 0,
@@ -212,13 +228,13 @@ async function phase(ph, BASE, PROBE_BASE) {
 
 (async () => {
   try {
-    server = await serve((req, res, p) => {
+    const handler = (req, res, p) => {
       if (p.startsWith('/lists/')) {
         res.writeHead(200, { 'Content-Type': 'text/plain' });
         res.end(p.endsWith('.json') ? RESOURCES : (p.endsWith('/easylist/easylist.txt') ? LIST : '! empty\n'));
         return true;
       }
-      const page = { '/page.html': pageHtml('plain'), '/csp.html': pageHtml('csp'), '/fetch.html': FETCH_HTML, '/probe.html': PROBE_HTML }[p];
+      const page = { '/page.html': pageHtml('plain'), '/csp.html': pageHtml('csp'), '/fetch.html': FETCH_HTML, '/probe.html': PROBE_HTML, '/secure.html': pageHtml('https') }[p];
       if (page) {
         const h = { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' };
         if (p === '/csp.html') h['Content-Security-Policy'] = "script-src 'self' 'unsafe-inline'";
@@ -241,15 +257,30 @@ async function phase(ph, BASE, PROBE_BASE) {
         return true;
       }
       return false;
-    });
+    };
+    server = await serve(handler);
     const BASE = 'http://127.0.0.1:' + server.port;
     const PROBE_BASE = 'http://localhost:' + server.port;
-    say('server ' + BASE + ' (other site ' + PROBE_BASE + '); old computed key URL ' + OLD_KEY_URL);
-    for (const ph of PHASES) await phase(ph, BASE, PROBE_BASE);
+    // The same pages over TLS, counting its own hits.
+    const tlsHits = new Map();
+    const tls = https.createServer({ cert: cert.certPem, key: cert.keyPem }, (req, res) => {
+      const p = String(req.url || '').split('?')[0];
+      tlsHits.set(p, (tlsHits.get(p) || 0) + 1);
+      try { if (handler(req, res, p)) return; } catch (e) { /* 404 below */ }
+      if (!res.headersSent) { res.writeHead(404); res.end('no'); }
+    });
+    await new Promise((r) => tls.listen(0, '127.0.0.1', r));
+    tlsServer = { hits: (p) => tlsHits.get(p) || 0, close: () => tls.close() };
+    const HTTPS_BASE = 'https://' + TLS_HOST;
+    tlsArgs = ['--host-resolver-rules=MAP ' + TLS_HOST + ':443 127.0.0.1:' + tls.address().port,
+      '--ignore-certificate-errors-spki-list=' + cert.spkiSha256];
+    say('server ' + BASE + ' (other site ' + PROBE_BASE + '; https ' + HTTPS_BASE + ' -> 127.0.0.1:' + tls.address().port + '); old computed key URL ' + OLD_KEY_URL);
+    for (const ph of PHASES) await phase(ph, BASE, PROBE_BASE, HTTPS_BASE);
   } catch (e) {
     check(false, 'HARNESS ERROR ' + ((e && e.stack) || e));
   } finally {
     if (server) server.close();
+    if (tlsServer) tlsServer.close();
     console.log(`adblock-standin-e2e: ${pass} passed, ${fail} failed`);
     process.exit(fail ? 1 : 0);
   }

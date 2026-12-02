@@ -240,5 +240,38 @@ if (typeof S.dropList !== 'function' || typeof S.privilegesWithout !== 'function
   check(p.bypassCSP === false && p.standard && p.secure && p.supportFetchAPI && p.corsEnabled && S.PRIVILEGES.bypassCSP === true, 'privilegesWithout changes a copy only', p);
 }
 
+/* ---- 12. only an engine $redirect answer can add to the map ---- */
+{
+  const st = S.createStandins();
+  const count = () => st.stats().entries;
+  const seed = st.rewrite({ redirectURL: 'data:application/javascript;base64,' + Buffer.from('void 0;').toString('base64') });
+  check(count() === 1 && seed.redirectURL.startsWith(S.PREFIX), 'one engine data: redirect adds exactly one entry', count());
+  const before = count();
+  // serve(): any key, path, query or fragment -- never adds.
+  for (const u of [S.PREFIX + 'unknown', S.PREFIX + 'a/b/c?x=1#y', S.PREFIX, 'quartz-standin://other/' + 'x',
+    S.PREFIX + encodeURIComponent('data:text/plain,hi'), S.PREFIX + 'data:text/plain;base64,aGk=', seed.redirectURL + '?more']) {
+    const out = st.serve(u);
+    check(u === seed.redirectURL + '?more' ? out.status === 200 : out.status === 404, 'serve(' + u.slice(0, 50) + ') answers ' + (u === seed.redirectURL + '?more' ? 'the stored body' : '404'), out.status);
+  }
+  check(count() === before, 'serve() never adds an entry, whatever the URL', { before, after: count() });
+  // The protocol handler with any method, path, query or body -- never adds.
+  for (const req of [{ url: S.PREFIX + 'x', method: 'POST', body: 'data:text/plain,hi' },
+    { url: S.PREFIX + 'y?redirectURL=data:text/plain,hi', method: 'PUT' }, { url: 'quartz-standin://s/' + 'z'.repeat(400) }]) {
+    check(st.handler(req).status === 404, 'a page request to the scheme (' + (req.method || 'GET') + ') gets a 404');
+  }
+  check(count() === before, 'a page request to quartz-standin://s/<anything> never adds an entry', { before, after: count() });
+  // rewrite(): anything but a data: redirect passes through untouched and adds nothing.
+  for (const r of [{ redirectURL: 'https://x.example/a.js' }, { redirectURL: S.PREFIX + 'abc' }, { redirectURL: 'javascript:void 0' },
+    { redirectURL: 'blob:https://x.example/1' }, { cancel: true }, {}, null, undefined, { redirectURL: 42 }]) {
+    const out = st.rewrite(r);
+    check(out === r, 'rewrite() hands back a non-data: answer as it was (' + JSON.stringify(r) + ')', out);
+  }
+  check(count() === before, 'rewrite() adds nothing for a non-data: redirect', { before, after: count() });
+  // Through the hooks: a page's own request for the scheme (any path or query) never reaches rewrite().
+  const n0 = standins.stats().entries;
+  for (const u of [S.PREFIX + 'deadbeef', S.PREFIX + 'q?data:text/plain,hi', 'quartz-standin://s/../../etc']) ask(u, 'script');
+  check(standins.stats().entries === n0, 'a page asking the hook for quartz-standin:// URLs adds no entry', { n0, after: standins.stats().entries });
+}
+
 console.log('adblock-standins: ' + pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;
