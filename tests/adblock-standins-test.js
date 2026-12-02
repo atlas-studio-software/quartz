@@ -226,7 +226,9 @@ for (const [label, url, body, type] of [
 }
 
 /* ---- 11. the CORS header, and the test-only privilege switches ---- */
-{
+if (typeof S.dropList !== 'function' || typeof S.privilegesWithout !== 'function') {
+  check(false, 'adblock-standins.js exports dropList and privilegesWithout (the test-only privilege switches)');
+} else {
   const withHdr = S.createStandins();
   const u1 = withHdr.rewrite({ redirectURL: 'data:application/json;base64,' + Buffer.from('{}').toString('base64') }).redirectURL;
   check(withHdr.handler({ url: u1 }).headers.get('access-control-allow-origin') === '*', 'answers carry Access-Control-Allow-Origin: * by default');
