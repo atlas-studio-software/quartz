@@ -272,6 +272,8 @@ const TESTS = [
   { name: 'watch-multi', file: 'tests/watch-multi-test.js' },
   // Lumen's player is handed to main's guard at attach, before its first page parses (watch-player.js attachView).
   { name: 'watch-adopt', file: 'tests/watch-adopt-test.js' },
+  // Multiview runs a tile's page scripts only after that page's dom-ready, not once its guest id is known.
+  { name: 'watch-multi-ready', file: 'tests/watch-multi-ready-test.js' },
   // Lumen's own play bar (watch-playerbar.js, watch-playerbar-page.js, watch/playerbar/*): the time format, the seek
   // maths, the key map, each adapter's menus, the page style (the ad UI kept), auto-hide and the fallback rules.
   { name: 'watch-playerbar', file: 'tests/watch-playerbar-test.js' },

@@ -16,7 +16,9 @@ require('./tools/lowcpu-optional.js');   // first: the CPU cap, when one is conf
 //   YouTube: a tile click plays the FULL watch page; a multiview tile plays the embed (with the app
 //   Referer) and "Full page" brings the watch page back at the same time; a full page that fails offers
 //   "Play just the video";
-//   the leak counter: Settings > Lumen says "Times Lumen had to leave: N, last: <reason>", N exact.
+//   the leak counter: Settings > Lumen says "Times Lumen had to leave: N, last: <reason>", N exact;
+//   the first load (the page's response held ~300 ms, its <head> leaving before dom-ready): an app link
+//   in a frame is stopped and counted, a redirect to another site is a page sheet (guarded from attach).
 // Whole-window shots (the sheet is a native view) at 1536x800 and 1920x1000.
 // One summary line: "watch-leak-e2e: N passed, M failed".
 'use strict';
@@ -62,6 +64,14 @@ function hostedPage(name, other, auth) {
 <p>Comments, Like, Subscribe and Save live on this page.</p></body></html>`;
 }
 
+/** A service page that tries to leave from its <head>, while it is still parsing (before dom-ready). */
+function firstLoadPage(p, other) {
+  const head = p === '/__first/app'
+    ? '<script>var f = document.createElement("iframe"); f.src = "hulu://first/1"; document.documentElement.appendChild(f);</script>'
+    : '<script>location.href = ' + JSON.stringify(other + '/first-away') + ';</script>';
+  return `<!doctype html><html><head><meta charset="utf-8"><title>First load ${p}</title>${head}${STYLE}</head><body><h1 id="name">First load ${p}</h1><p>This page tries to leave while it is still loading.</p></body></html>`;
+}
+
 async function startServers(mock) {
   const other = await listen((req, res) => sendHtml(res, `<!doctype html><title>Another site ${req.url}</title>${STYLE}<h1>Another site</h1><p>${String(req.url).replace(/[<>&]/g, '')}: a page that is not one of Lumen's services, shown inside Lumen.</p>`));
   const auth = await listen((req, res) => sendHtml(res, `<!doctype html><title>Sign in</title>${STYLE}<h1>Sign in</h1><button id="done" onclick="opener && opener.postMessage('signed-in', '*'); window.close()">Continue</button>`));
@@ -77,6 +87,8 @@ async function startServers(mock) {
         referers.push({ path: p, referer: String(req.headers.referer || '') });
         return sendHtml(res, `<!doctype html><title>Embed ${p.slice(7)}</title>${STYLE}<h1 id="embed">The embedded player</h1><p>Just the video.</p>`);
       }
+      // Held ~300 ms, like a real network: the guard has to be in place before this page parses.
+      if (p === '/__first/app' || p === '/__first/away') { setTimeout(() => sendHtml(res, firstLoadPage(p, other.origin)), 300); return; }
       if (p === '/watch' || p.indexOf('/__p/') === 0 || p === '/results' || p.indexOf('/nhl/game') === 0 || /\/login|\/signin|\/account/.test(p)) {
         return sendHtml(res, hostedPage(svc + ' ' + p + (u.search || ''), other.origin, auth.origin));
       }
@@ -347,6 +359,30 @@ run('watch-leak-e2e', async ({ check, launch, say, profileDir }) => {
     await shot('settings-counter', 1536, 800);
     await shot('settings-counter', 1920, 1000);
     check(logText().split('\n').filter((l) => /left the layer \(Open in a tab, from a page in the layer\)/.test(l)).length === 1, 'quartz.log: exactly one line for that one leak');
+
+    /* ---- 5. the first load: ways out while the player's first page is still parsing ---- */
+    // Main's guard exists for a player once it is adopted (watch-player-main.js adopt). These pages try
+    // to leave from their <head>, before dom-ready, so they are stopped only if it was adopted at attach.
+    const huluLines = () => logText().split('\n').filter((l) => /stopped an app link \(hulu:\)/.test(l)).length;
+    const lk0 = await leaks();
+    const hulu0 = huluLines();
+    await chrome.ev(`openInLumen(${JSON.stringify(FY + '/__first/app')}, { service: 'youtube', title: 'First load, app link' }), 1`);
+    await layerAt(FY + '/__first/app');
+    let lk5 = lk0;
+    for (let i = 0; i < 30 && lk5.count === lk0.count; i++) { await sleep(200); lk5 = await leaks(); }
+    check(lk5.count === lk0.count + 1 && /hulu:/.test(lk5.last.reason) && huluLines() === hulu0 + 1,
+      'first load: an app link in a frame while the page is still parsing is stopped, counted and logged', { before: lk0.count, after: lk5, lines: huluLines() - hulu0 });
+    await chrome.ev('WatchPlayer.close("e2e"), 1');
+    await chrome.waitFor(`!${ST}.open`, 8000).catch(() => 0);
+    const tabs5 = await tabsN();
+    await chrome.ev(`openInLumen(${JSON.stringify(FY + '/__first/away')}, { service: 'youtube', title: 'First load, redirect' }), 1`);
+    const sh5 = await sheetShown('page');
+    const away5 = await targetWhere(q, (x) => String(x.url) === O + '/first-away', 8000);
+    const slot5 = await chrome.ev(`(() => { const s = ${ST}; return s.slots[0] ? s.slots[0].url : null; })()`);
+    check(!!sh5 && !!away5 && (await tabsN()) === tabs5 && String(slot5).indexOf(FY + '/__first/away') === 0,
+      'first load: a redirect to another site while the page is still parsing opens as a page sheet; the player stays on the service', { sheet: sh5, target: !!away5, slot: slot5, tabs: [tabs5, await tabsN()] });
+    await closeSheet();
+    await chrome.ev('WatchPlayer.close("e2e"), 1');
   } finally {
     srv.close();
     await mock.close();
