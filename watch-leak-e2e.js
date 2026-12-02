@@ -35,6 +35,7 @@ const CDP_PORT = Number(opt('cdp', '9473'));
 const SHOTS = opt('shots', path.join(os.tmpdir(), 'quartz-leak-shots'));
 const TAG = 'quartz-leak-e2e-' + process.pid;
 const EDGE_STUB = path.join(os.tmpdir(), TAG + '-edge.txt');
+const ADOPT_TRACE = path.join(os.tmpdir(), TAG + '-adopt.jsonl');
 const VID = 'abcdefghijk';
 const FAIL_VID = 'failfailfai';
 
@@ -72,8 +73,12 @@ function firstLoadPage(p, other) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>First load ${p}</title>${head}${STYLE}</head><body><h1 id="name">First load ${p}</h1><p>This page tries to leave while it is still loading.</p></body></html>`;
 }
 
+const firstTimes = {};   // section 5's diagnostics: the first-load pages' request/response times (Date.now)
 async function startServers(mock) {
-  const other = await listen((req, res) => sendHtml(res, `<!doctype html><title>Another site ${req.url}</title>${STYLE}<h1>Another site</h1><p>${String(req.url).replace(/[<>&]/g, '')}: a page that is not one of Lumen's services, shown inside Lumen.</p>`));
+  const other = await listen((req, res) => {
+    if (String(req.url) === '/first-away') firstTimes['/first-away'] = { req: Date.now() };
+    sendHtml(res, `<!doctype html><title>Another site ${req.url}</title>${STYLE}<h1>Another site</h1><p>${String(req.url).replace(/[<>&]/g, '')}: a page that is not one of Lumen's services, shown inside Lumen.</p>`);
+  });
   const auth = await listen((req, res) => sendHtml(res, `<!doctype html><title>Sign in</title>${STYLE}<h1>Sign in</h1><button id="done" onclick="opener && opener.postMessage('signed-in', '*'); window.close()">Continue</button>`));
   const referers = [];
   const fronts = {};
@@ -88,7 +93,11 @@ async function startServers(mock) {
         return sendHtml(res, `<!doctype html><title>Embed ${p.slice(7)}</title>${STYLE}<h1 id="embed">The embedded player</h1><p>Just the video.</p>`);
       }
       // Held ~300 ms, like a real network: the guard has to be in place before this page parses.
-      if (p === '/__first/app' || p === '/__first/away') { setTimeout(() => sendHtml(res, firstLoadPage(p, other.origin)), 300); return; }
+      if (p === '/__first/app' || p === '/__first/away') {
+        const t = firstTimes[p] = { req: Date.now(), res: null };   // diagnostics: when the first page was asked for and answered
+        setTimeout(() => { t.res = Date.now(); sendHtml(res, firstLoadPage(p, other.origin)); }, 300);
+        return;
+      }
       if (p === '/watch' || p.indexOf('/__p/') === 0 || p === '/results' || p.indexOf('/nhl/game') === 0 || /\/login|\/signin|\/account/.test(p)) {
         return sendHtml(res, hostedPage(svc + ' ' + p + (u.search || ''), other.origin, auth.origin));
       }
@@ -135,6 +144,7 @@ run('watch-leak-e2e', async ({ check, launch, say, profileDir }) => {
     QUARTZ_PLAYER_AUTH_HOSTS: '127.0.0.1:' + srv.auth.port,
     QUARTZ_TEST_NO_WINDOW_FULLSCREEN: '1',
     QUARTZ_TEST_VMP: 'signed',
+    QUARTZ_TEST_ADOPT_TRACE: ADOPT_TRACE,   // section 5's diagnostics: main's adopt asks, one JSON line each
   };
   const LOG = path.join(profileDir, 'quartz.log');
   const logText = () => { try { return fs.readFileSync(LOG, 'utf8'); } catch (e) { return ''; } };
@@ -364,28 +374,64 @@ run('watch-leak-e2e', async ({ check, launch, say, profileDir }) => {
     // Main's guard exists for a player once it is adopted (watch-player-main.js adopt). These pages try
     // to leave from their <head>, before dom-ready, so they are stopped only if it was adopted at attach.
     const huluLines = () => logText().split('\n').filter((l) => /stopped an app link \(hulu:\)/.test(l)).length;
+    // Diagnostics only (no check depends on them): open the page and, in the same call (before any
+    // event can fire), listen on the new <webview> for did-attach and dom-ready: when each came, and
+    // whether getWebContentsId() answered there or threw. The layer's own listener was added first, so
+    // an id here means its attach-time adopt had one too. Read back with main's adopt trace, the
+    // fixture's request/response times and the layer's note (firstDiag).
+    const openProbed = (pth, title) => chrome.ev(`(() => {
+      const before = new Set(document.querySelectorAll('webview'));
+      const d = window.__firstDiag = { t0: Date.now(), attach: null, idAtAttach: null, idErrAtAttach: '', ready: null, idAtReady: null, idErrAtReady: '', noView: false };
+      openInLumen(${JSON.stringify(FY + '/__first/')} + ${JSON.stringify(pth)}, { service: 'youtube', title: ${JSON.stringify(title)} });
+      const v = [...document.querySelectorAll('webview')].find((x) => !before.has(x));
+      if (!v) { d.noView = true; return d; }
+      v.addEventListener('did-attach', () => { d.attach = Date.now(); try { d.idAtAttach = v.getWebContentsId(); } catch (e) { d.idErrAtAttach = String((e && e.message) || e).slice(0, 160); } });
+      v.addEventListener('dom-ready', () => { if (d.ready !== null) return; d.ready = Date.now(); try { d.idAtReady = v.getWebContentsId(); } catch (e) { d.idErrAtReady = String((e && e.message) || e).slice(0, 160); } });
+      return d; })()`);
+    const firstDiag = async (pth) => {
+      const d = await chrome.ev('window.__firstDiag').catch(() => null) || {};
+      const id = d.idAtAttach !== null && d.idAtAttach !== undefined ? d.idAtAttach : d.idAtReady;
+      let trace = [];
+      try { trace = fs.readFileSync(ADOPT_TRACE, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((x) => x.wcId === id); } catch (e) { trace = []; }
+      const rel = (t) => (typeof t === 'number' && typeof d.t0 === 'number' ? t - d.t0 : null);
+      const f = firstTimes['/__first/' + pth] || {};
+      const out = {
+        page: pth, wcId: id,
+        didAttachMs: rel(d.attach), idAtAttach: d.idAtAttach !== null && d.idAtAttach !== undefined, idErrAtAttach: d.idErrAtAttach || '',
+        domReadyMs: rel(d.ready), idErrAtReady: d.idErrAtReady || '',
+        adoptAsked: d.idAtAttach !== null && d.idAtAttach !== undefined ? 'at attach' : (d.idAtReady !== null && d.idAtReady !== undefined ? 'at dom-ready (fallback)' : 'never (no id)'),
+        mainAdopt: trace.map((x) => ({ ms: rel(x.at), ok: x.ok, again: x.again, reason: x.reason, url: String(x.url || '').replace(FY, '<front>').replace(O, '<other>'), loading: x.loading })),
+        fixtureReqMs: rel(f.req), fixtureResMs: rel(f.res), awayReqMs: pth === 'away' ? rel((firstTimes['/first-away'] || {}).req) : undefined,
+        note: await chrome.ev(`${ST}.note`).catch(() => '?'),
+      };
+      say('first-load diag ' + JSON.stringify(out));
+      return out;
+    };
     const lk0 = await leaks();
     const hulu0 = huluLines();
-    await chrome.ev(`openInLumen(${JSON.stringify(FY + '/__first/app')}, { service: 'youtube', title: 'First load, app link' }), 1`);
+    await openProbed('app', 'First load, app link');
     await layerAt(FY + '/__first/app');
     let lk5 = lk0;
     for (let i = 0; i < 30 && lk5.count === lk0.count; i++) { await sleep(200); lk5 = await leaks(); }
+    const diagApp = await firstDiag('app');
     check(lk5.count === lk0.count + 1 && /hulu:/.test(lk5.last.reason) && huluLines() === hulu0 + 1,
-      'first load: an app link in a frame while the page is still parsing is stopped, counted and logged', { before: lk0.count, after: lk5, lines: huluLines() - hulu0 });
+      'first load: an app link in a frame while the page is still parsing is stopped, counted and logged', { before: lk0.count, after: lk5, lines: huluLines() - hulu0, diag: diagApp });
     await chrome.ev('WatchPlayer.close("e2e"), 1');
     await chrome.waitFor(`!${ST}.open`, 8000).catch(() => 0);
     const tabs5 = await tabsN();
-    await chrome.ev(`openInLumen(${JSON.stringify(FY + '/__first/away')}, { service: 'youtube', title: 'First load, redirect' }), 1`);
+    await openProbed('away', 'First load, redirect');
     const sh5 = await sheetShown('page');
     const away5 = await targetWhere(q, (x) => String(x.url) === O + '/first-away', 8000);
     const slot5 = await chrome.ev(`(() => { const s = ${ST}; return s.slots[0] ? s.slots[0].url : null; })()`);
+    const diagAway = await firstDiag('away');
     check(!!sh5 && !!away5 && (await tabsN()) === tabs5 && String(slot5).indexOf(FY + '/__first/away') === 0,
-      'first load: a redirect to another site while the page is still parsing opens as a page sheet; the player stays on the service', { sheet: sh5, target: !!away5, slot: slot5, tabs: [tabs5, await tabsN()] });
+      'first load: a redirect to another site while the page is still parsing opens as a page sheet; the player stays on the service', { sheet: sh5, target: !!away5, slot: slot5, tabs: [tabs5, await tabsN()], diag: diagAway });
     await closeSheet();
     await chrome.ev('WatchPlayer.close("e2e"), 1');
   } finally {
     srv.close();
     await mock.close();
     try { fs.unlinkSync(EDGE_STUB); } catch (e) { /* none */ }
+    try { fs.unlinkSync(ADOPT_TRACE); } catch (e) { /* none */ }
   }
 });

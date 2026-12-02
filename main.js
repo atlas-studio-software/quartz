@@ -566,6 +566,9 @@ const watchPlayer = (() => {
   // Multiview's RAM guard, simulated: while this file exists its number is the free RAM (TEST profile only).
   if (t && env.QUARTZ_PLAYER_FREE_FILE) test.freeFile = String(env.QUARTZ_PLAYER_FREE_FILE);
   if (t) test.capture = true;   // the e2e's whole-window shot (sheets are native views)
+  // TEST ONLY: one JSON line per adopt ask (when main got it, its answer, the guest's URL then) into this
+  // file, so watch-leak-e2e can time the ask against the first page's request and response.
+  if (t && env.QUARTZ_TEST_ADOPT_TRACE) test.adoptTrace = String(env.QUARTZ_TEST_ADOPT_TRACE);
   try {
     const p = require('./watch-player-main').create({
       app,

@@ -541,7 +541,19 @@ function create(deps) {
     });
     on('watch-player:get', () => ({ inside: inside(), name: Hosts.HUB_NAME, floorGb, maxTiles: MAX_TILES, leaks: leaks ? leaks.state() : null }));
     on('watch-player:set-inside', (p) => ({ inside: setInside(p.on === true) }));
-    on('watch-player:adopt', (p) => adopt(Number(p.wcId), p));
+    on('watch-player:adopt', (p) => {
+      const at = Date.now();
+      const r = adopt(Number(p.wcId), p);
+      // TEST ONLY (test.adoptTrace, QUARTZ_TEST_ADOPT_TRACE under --test-profile): when the ask came and
+      // where the guest was then. Off in a live Quartz (no file named).
+      if (test.adoptTrace) {
+        const c = guestOf(Number(p.wcId));
+        let url = '', loading = null;
+        try { url = c ? c.getURL() : ''; loading = c ? c.isLoading() : null; } catch { /* gone */ }
+        try { fs.appendFileSync(test.adoptTrace, JSON.stringify({ at, wcId: Number(p.wcId), ok: !!(r && r.ok), again: !!(r && r.again), reason: (r && r.reason) || '', url, loading }) + '\n'); } catch { /* a trace only */ }
+      }
+      return r;
+    });
     on('watch-player:mode', (p) => {
       mode = p.mode === 'grid' ? 'grid' : 'single';
       if (mode === 'grid') for (const pl of players.values()) { if (pl.askTyping) pl.askTyping(); }   // a field already focused
