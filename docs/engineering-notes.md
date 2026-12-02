@@ -539,6 +539,28 @@ for pages and frames only, and the same holds on an Electron that refuses `types
 applies `$csp` to main frames only; frame responses still reach it so a later version that serves
 frames keeps working.
 
+**Redirect stand-ins.** A `$redirect=` rule swaps a blocked script for a harmless stand-in from the
+engine's bundled resources (googletagmanager_gtm.js, google-analytics_analytics.js, ...), which
+define what the page calls (`ga`, `gtag`, `dataLayer.push`) and run its callbacks. Ghostery's adapter
+answers with `{ redirectURL: 'data:...' }`, and Chromium refuses a redirect from a page's request
+to a data: URL: the script's onerror fired, nothing ran and the page's calls threw, the same as a
+plain block. adblock-standins.js keeps the body the engine chose in a small in-memory map (capped
+at 512) under a RANDOM key (16 bytes, one per body for the session) and the hook redirects to
+`quartz-standin://s/<key>` instead. The key is never a hash of the body: the map is shared by every
+site, and a key any page could compute from the engine's public resources would let it ask "was
+some site already served stand-in X?" and read 200 vs 404. The scheme is registered as privileged
+before `ready` (standard, secure, CSP bypass so a page whose script-src lists only its analytics
+host still gets the stand-in, CORS so a redirected fetch()/XHR gets its noop body; the e2e showed
+supportFetchAPI and an `Access-Control-Allow-Origin` header unneeded, so neither is set; it works
+from https pages too) and served with `session.protocol.handle`. It serves
+only those bodies: nothing is fetched or read from disk, and an unknown key is a 404. Requests to
+the scheme are never judged by the engine. If the scheme can't be registered or served, redirects
+become plain blocks and the shield's hook line says why. tests/adblock-standins-test.js covers the
+hook and the store on a real engine; adblock-standin-e2e.js proves in a real Quartz that the
+stand-ins run (strict CSP and fetch()/XHR included), that another site can't probe a computed key,
+and, by switching each privilege off in a test profile (`QUARTZ_TEST_STANDIN_DROP`, read only with
+`--test-profile`), what each one is for.
+
 **YouTube and scriptlets.** Clicking a video on YouTube is a same-document navigation, so the player
 is built from a fetch, not from a fresh document — which is why a reload always appeared to fix a
 player that would not start. The exception filters above were the first guess and were not the cause.

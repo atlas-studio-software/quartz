@@ -185,7 +185,17 @@
     return 'This session the ad blocker checked ' + total + (total === 1 ? ' request' : ' requests')
       + (top ? ' (' + top + ')' : '') + ' in ' + ms + ' ms. Its response-header hook ran '
       + heads + (heads === 1 ? ' time' : ' times')
-      + (hooks.headersFiltered === false ? ' (on every response: this Electron could not limit it).' : ' (pages and frames only).');
+      + (hooks.headersFiltered === false ? ' (on every response: this Electron could not limit it).' : ' (pages and frames only).')
+      + standinText(hooks.standins);
+  }
+
+  /** The $redirect stand-ins (adblock-standins.js): how many, or why they are off. */
+  function standinText(s) {
+    if (!s || typeof s !== 'object') return '';
+    if (s.off) return ' Stand-in scripts are off: ' + s.off + '; those requests are blocked instead.';
+    var n = Number(s.rewritten) || 0;
+    if (n <= 0) return '';
+    return ' ' + n + (n === 1 ? ' blocked script was' : ' blocked scripts were') + ' swapped for a harmless stand-in.';
   }
 
   /**
