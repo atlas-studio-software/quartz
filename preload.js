@@ -289,6 +289,11 @@ contextBridge.exposeInMainWorld('api', {
     // Reveal a finished screenshot in Explorer.
     show: (path) => ipcRenderer.send('capture:show', { path })
   },
+  // F12 / Ctrl+Shift+I with the chrome focused: toggle the devtools of the tab with this <webview>
+  // webContents id. Resolves to { ok, open } or { ok: false, error }; never rejects.
+  devtools: {
+    tab: (wcId) => ipcRenderer.invoke('devtools:tab', { wcId })
+  },
   // The new tab's moving background. A renderer can read a picked picture on
   // its own, but a clip has to keep playing after the file moves -- so main
   // runs the dialog and copies the chosen file into <userData>/backgrounds/,

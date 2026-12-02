@@ -169,6 +169,8 @@ const TESTS = [
   { name: 'frost-heal', file: 'tests/frost-heal-test.js' },
   // The client hints on the wire equal navigator.userAgentData's brands (clienthints.js): only Electron is taken out.
   { name: 'clienthints', file: 'tests/clienthints-test.js' },
+  // F12 / Ctrl+Shift+I with the chrome focused opens the active tab's devtools (devtools-tab.js), and says why when it can't.
+  { name: 'devtools-tab', file: 'tests/devtools-tab-test.js' },
   // No ad-block scriptlets on chatgpt.com or on a site the user allowlisted (main.js SCRIPTLET_FREE_HOSTS).
   { name: 'adblock-scriptlets', file: 'tests/adblock-scriptlets-test.js' },
   // the DRM page watcher wraps EME only on the known streaming sites (drm-sites.js watchesUrl); every other page keeps its own

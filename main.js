@@ -60,6 +60,7 @@ const profileMove = require('./profilemove');
 const INSTALLED = require('./install-mode').detect(app);
 const { urlFromArgv } = require('./argvurl');
 const { createLinkOpener } = require('./openurlqueue');
+const { toggleTabDevTools } = require('./devtools-tab');
 // --close-tabs=<prefix> [--keep=<prefix>...]: close tabs by address from a command line.
 const closeTabs = require('./closetabs');
 const spellModule = require('./spell');
@@ -2569,6 +2570,14 @@ function captureStamp(date) {
  *
  * @returns {Promise<{ path: string, width: number, height: number } | { error: string }>}
  */
+/**
+ * F12 / Ctrl+Shift+I with the CHROME focused: the active tab's devtools (devtools-tab.js). The same
+ * keys inside a page are the guest's before-input-event below. Resolves to { ok, open } or
+ * { ok: false, error } with a plain reason; never rejects.
+ */
+ipcMain.handle('devtools:tab', (event, { wcId } = {}) =>
+  toggleTabDevTools({ wcId, sender: event && event.sender, fromId: (id) => webContents.fromId(id) }));
+
 ipcMain.handle('capture:tab', async (_event, { wcId, full } = {}) => {
   void full; // reserved -- see above
   if (!Number.isInteger(wcId)) return { error: 'No page to capture.' };

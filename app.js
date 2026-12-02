@@ -14317,6 +14317,29 @@ function isEditableTarget(node) {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
+/**
+ * F12 with the chrome focused: the active tab's devtools, through main (devtools-tab.js). A tab with
+ * no page (Settings, a Claude tab, a placeholder, a sleeping tab) says so in a toast; so does any refusal.
+ */
+function openTabDevTools() {
+  const say = (msg) => {
+    const t = window.Toast;
+    if (t && typeof t.show === 'function') { try { t.show(msg); } catch (err) { /* no toast */ } }
+  };
+  const tab = getActiveTab();
+  let wcId = null;
+  try { wcId = tab && tab.viewEl ? tab.viewEl.getWebContentsId() : null; } catch (err) { wcId = null; }
+  const api = window.api && window.api.devtools;
+  if (!Number.isInteger(wcId)) { say('This tab has no page to inspect.'); return; }
+  if (!api || typeof api.tab !== 'function') { say('The developer tools are not available in this build.'); return; }
+  let pending = null;
+  try { pending = api.tab(wcId); } catch (err) { pending = null; }
+  if (!pending || typeof pending.then !== 'function') { say('The developer tools could not be opened for this tab.'); return; }
+  pending.then((res) => {
+    if (!res || !res.ok) say((res && res.error) || 'The developer tools could not be opened for this tab.');
+  }, () => say('The developer tools could not be opened for this tab.'));
+}
+
 function wireKeyboard() {
   // Keys pressed while focus is inside a <webview> go to the guest page, not
   // here. main.js intercepts those and replays them over 'shortcut', so the
@@ -14340,9 +14363,14 @@ function wireKeyboard() {
     /* Fixed keys first. These are not rebindable, so they are settled before
        the resolver ever sees the event. */
 
-    // F12 is the GUEST's devtools and main.js owns it: the chrome must neither
-    // act on it nor swallow it.
-    if (key === 'F12') return;
+    // F12 / Ctrl+Shift+I: the devtools of the tab in view. Pressed inside a page,
+    // main.js's guest handler takes the key and it never arrives here; pressed with
+    // the chrome focused (omnibox, tab strip), main opens them for the active tab.
+    if (key === 'F12' || (event.ctrlKey && event.shiftKey && key.toLowerCase() === 'i')) {
+      event.preventDefault();
+      openTabDevTools();
+      return;
+    }
 
     // Escape: the tab menu first, then whichever module wants it. The menu
     // handles its own keys while it holds focus; this is the fallback for an
