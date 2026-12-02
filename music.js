@@ -319,7 +319,9 @@
     var p = prev || {};
     var a = (answer && typeof answer === 'object') ? answer : {};
     var incoming = typeof a.art === 'string' && a.art ? a.art : '';
-    var newArt = incoming && facts.artHash !== str(p.artHash);
+    // A host MUST send a non-empty artHash with art (contracts/spotify-autopause.md); a reader still copes
+    // when one does not: art with no hash is new only when its bytes differ from the art we hold.
+    var newArt = !!incoming && (facts.artHash ? facts.artHash !== str(p.artHash) : incoming !== str(p.art));
     var keptArt = newArt ? incoming : str(p.art);
     return {
       changed: hash !== str(p.hash),
