@@ -120,7 +120,8 @@ const TESTS = [
   { name: 'adblock-refresh', file: 'adblock-refresh-harness.js' },
   // The narrowed ad-block hooks answer exactly as the library's own did, on a real engine, every type.
   { name: 'adblock-hooks', file: 'adblock-hooks-harness.js' },
-  // The same in a real Quartz against a local list server: a failed refresh says why, then one swaps in.
+  // The same in a real Quartz against a local list server: a failed refresh says why, then one swaps in;
+  // and a no-referrer page is blocked until its host is allowlisted, then let through.
   { name: 'adblock-refresh-e2e', file: 'adblock-refresh-e2e.js', e2e: true },
   { name: 'procfind', file: 'procfind-harness.js' },
   // What notes-pane-main.js asks notes-reader.ps1 for (probe forces a walk) and the gate-off reason.
@@ -171,6 +172,12 @@ const TESTS = [
   { name: 'clienthints', file: 'tests/clienthints-test.js' },
   // No ad-block scriptlets on chatgpt.com or on a site the user allowlisted (main.js SCRIPTLET_FREE_HOSTS).
   { name: 'adblock-scriptlets', file: 'tests/adblock-scriptlets-test.js' },
+  // The ad blocker judges a request against its frame's top page, not the referrer the page chose to send
+  // (adblock-hooks.js pageOf): a no-referrer page on an allowlisted host is let through.
+  { name: 'adblock-source', file: 'tests/adblock-source-test.js' },
+  // A page's scriptlets go in as ONE script with each shared helper once, so two fetch wrappers can't
+  // overflow the page's Function.prototype.toString (adblock-hooks.js joinScriptlets); top-frame target pinned.
+  { name: 'adblock-scriptlets-once', file: 'tests/adblock-scriptlets-once-test.js' },
   // the DRM page watcher wraps EME only on the known streaming sites (drm-sites.js watchesUrl); every other page keeps its own
   { name: 'drm-watch-scope', file: 'tests/drm-watch-scope-test.js' },
   // The accent per theme (look-sync v2.2): light on the islands profile (189 = #083f49), dark as it was.

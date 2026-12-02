@@ -60,6 +60,7 @@ const GIF = Buffer.from('R0lGODlhAQABAAAAACw=', 'base64');
   try {
     /* ---- the list server and the test pages ---- */
     let mode = 'fail';
+    const norefReferers = [];
     server = await serve((req, res, p) => {
       if (p.startsWith('/lists/')) {
         if (mode === 'fail') { res.writeHead(503); res.end('busy'); return true; }
@@ -75,6 +76,14 @@ const GIF = Buffer.from('R0lGODlhAQABAAAAACw=', 'base64');
           + '<script src="/a.js"></script><iframe src="/frame.html"></iframe>');
         return true;
       }
+      if (p === '/noref.html') {
+        // A page that sends no referrer: the ad blocker must judge its requests against the page, not the empty referrer.
+        res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+        res.end('<!doctype html><title>noref</title><meta name="referrer" content="no-referrer"><p>noref</p>'
+          + '<img src="/noref/quartz-refresh-marker.gif" width=1 height=1>');
+        return true;
+      }
+      if (p === '/noref/quartz-refresh-marker.gif') norefReferers.push(String(req.headers.referer || ''));
       if (p === '/frame.html') { res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }); res.end('<p>frame</p>'); return true; }
       if (p === '/a.js') { res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' }); res.end('void 0;'); return true; }
       if (p.endsWith('.gif')) { res.writeHead(200, { 'Content-Type': 'image/gif', 'Cache-Control': 'no-store' }); res.end(GIF); return true; }
@@ -180,6 +189,24 @@ const GIF = Buffer.from('R0lGODlhAQABAAAAACw=', 'base64');
     check(statsAfter.headersFiltered === true, 'the headers hook took the types filter in Electron 44');
     check(Object.keys(hdr).every((k) => k === 'mainFrame' || k === 'subFrame') && hdrN >= 1, 'the headers hook only ever sees pages and frames', hdr);
     check(reqN > hdrN + 15, 'the request hook still sees every subresource (blocking unchanged)', { reqN, hdrN });
+
+    /* ---- a no-referrer page: blocked when not allowlisted, let through once its host is ---- */
+    // Ghostery's adapter judges a request by details.referrer; adblock-hooks.js gives it the frame's
+    // top-level page instead. With no referrer the allowlist rule (@@*$domain=127.0.0.1) only matches
+    // if that page is known.
+    const NOREF = '/noref/quartz-refresh-marker.gif';
+    await chrome.ev(`(() => { createTab(${JSON.stringify(BASE + '/noref.html')}); return 1; })()`);
+    await chrome.waitFor(wcIdExpr, 15000);
+    await sleep(2000);
+    check(server.hits(NOREF) === 0, 'a no-referrer page that is not allowlisted: the marker request is blocked', server.hits(NOREF));
+    await chrome.ev('window.api.adblock.allowHost("127.0.0.1", true), 1');
+    const allowed = await chrome.waitFor('window.api.adblock.state().then((s) => (s.allow || []).includes("127.0.0.1") ? s.allow : null)', 5000);
+    check(Array.isArray(allowed), 'the host is on the allowlist', allowed);
+    await chrome.ev('(() => { const t = tabs.find((x) => x.id === activeTabId); t.viewEl.reloadIgnoringCache(); return 1; })()');
+    await sleep(2500);
+    check(server.hits(NOREF) >= 1, 'a no-referrer page on an allowlisted host: the marker request is let through (0 blocks)', server.hits(NOREF));
+    check(norefReferers.length >= 1 && norefReferers.every((r) => r === ''), 'and that request really carried no Referer', norefReferers);
+    await chrome.ev('window.api.adblock.allowHost("127.0.0.1", false), 1');
 
     /* ---- quartz.log ---- */
     let qlog = '';
