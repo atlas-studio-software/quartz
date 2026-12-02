@@ -15,7 +15,8 @@ const opt = (k, d) => { const a = argv.find((x) => x.startsWith('--' + k + '='))
 const OUT = opt('out', path.join(os.tmpdir(), 'site-sweep-control'));
 const WAIT = Number(opt('wait', '15000'));
 const SITES = opt('sites', '').split(',').filter(Boolean);
-const { PROBE, siteName } = require('./site-sweep-shared');
+const { PROBE, siteName, bareUrl, chat } = require('./site-sweep-shared');
+const CHAT = argv.includes('--chat');   // as site-sweep.js --chat: one short prompt on chatgpt.com
 
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'site-sweep-control-')));
 // Chrome's User-Agent: the stock one with this app's and Electron's tokens taken out (as Quartz does).
@@ -36,6 +37,7 @@ app.whenReady().then(async () => {
     const win = new BrowserWindow({ show: false, width: 1280, height: 800, webPreferences: { paintWhenInitiallyHidden: true, backgroundThrottling: false } });
     const wc = win.webContents;
     const docIds = new Set();
+    const urls = new Map();
     try {
       // a page first: a fresh hidden window's debugger answers nothing until one has loaded
       await within(wc.loadURL('about:blank'), 10000, 'about:blank');
@@ -44,9 +46,10 @@ app.whenReady().then(async () => {
         if (method === 'Runtime.consoleAPICalled' && (p.type === 'error' || p.type === 'assert')) rec.errors.push('console: ' + (p.args || []).map((a) => a.value !== undefined ? String(a.value) : (a.description || a.type)).join(' ').slice(0, 300));
         else if (method === 'Runtime.exceptionThrown') { const d = p.exceptionDetails || {}; rec.errors.push('exception: ' + String((d.exception && d.exception.description) || d.text).slice(0, 300)); }
         else if (method === 'Log.entryAdded' && p.entry && p.entry.level === 'error') rec.errors.push('log ' + p.entry.source + ': ' + String(p.entry.text).slice(0, 300) + (p.entry.url ? ' <' + String(p.entry.url).slice(0, 160) + '>' : ''));
-        else if (method === 'Network.requestWillBeSent') { rec.requests++; if (p.type === 'Document' && p.loaderId === p.requestId) docIds.add(p.requestId); }
+        else if (method === 'Network.requestWillBeSent') { rec.requests++; if (p.request && p.request.url) urls.set(p.requestId, (p.request.method || '') + ' ' + bareUrl(p.request.url)); if (p.type === 'Document' && p.loaderId === p.requestId) docIds.add(p.requestId); }
         else if (method === 'Network.responseReceived' && p.type === 'Document' && docIds.has(p.requestId)) { rec.status = p.response.status; rec.mainUrl = p.response.url; }
-        else if (method === 'Network.loadingFailed') rec.failed.push((p.type || '?') + ' ' + (p.blockedReason ? 'blocked:' + p.blockedReason : p.corsErrorStatus ? 'cors:' + p.corsErrorStatus.corsError : p.errorText) + (p.canceled ? ' (canceled)' : ''));
+        else if (method === 'Network.responseReceived' && p.response && p.response.status >= 400) (rec.http = rec.http || []).push(p.response.status + ' ' + (urls.get(p.requestId) || bareUrl(p.response.url)));
+        else if (method === 'Network.loadingFailed') rec.failed.push((p.type || '?') + ' ' + (p.blockedReason ? 'blocked:' + p.blockedReason : p.corsErrorStatus ? 'cors:' + p.corsErrorStatus.corsError : p.errorText) + (p.canceled ? ' (canceled)' : '') + ' ' + (urls.get(p.requestId) || '?'));
       });
       for (const d of ['Runtime.enable', 'Log.enable', 'Network.enable', 'Page.enable']) await within(wc.debugger.sendCommand(d), 5000, d);
       wc.loadURL(url).catch((e) => { rec.loadError = String(e.message || e).slice(0, 200); });
@@ -59,6 +62,23 @@ app.whenReady().then(async () => {
         fs.writeFileSync(path.join(OUT, name + '.png'), Buffer.from(shot.data, 'base64'));
         rec.png = name + '.png';
       } catch (e) { rec.pngError = String(e.message || e); }
+      if (CHAT && new URL(url).hostname === 'chatgpt.com') {
+        const before = { errors: rec.errors.length, failed: rec.failed.length, http: (rec.http || []).length };
+        const ev = (e) => within(wc.executeJavaScript(e, true), 10000, 'a page script');
+        rec.chat = await chat((m, p) => within(wc.debugger.sendCommand(m, p || {}), 10000, m), ev, sleep);
+        rec.chat.before = before;
+        try { rec.chat.probe = await ev(PROBE); } catch (e) { rec.chat.probeError = String(e.message || e).slice(0, 200); }
+        try {
+          const shot = await within(wc.debugger.sendCommand('Page.captureScreenshot', { format: 'png' }), 10000, 'captureScreenshot');
+          fs.writeFileSync(path.join(OUT, name + '-chat.png'), Buffer.from(shot.data, 'base64'));
+          rec.chat.png = name + '-chat.png';
+        } catch (e) { rec.chat.pngError = String(e.message || e); }
+        console.log('[control] ' + name + ' chat: composer ' + rec.chat.composer + ', typed by ' + rec.chat.typedBy + ' (reads ' + JSON.stringify(rec.chat.seen) + '), sent ' + rec.chat.sent +
+          ', then ' + JSON.stringify(rec.chat.probe && rec.chat.probe.text ? rec.chat.probe.text.slice(0, 160) : rec.chat.probeError || null) + (rec.chat.error ? ' ERROR ' + rec.chat.error : ''));
+      }
+      for (const l of rec.errors) console.log('[control] ' + name + ' | ' + l.replace(/\n/g, ' '));
+      for (const l of rec.failed) console.log('[control] ' + name + ' | failed ' + l);
+      for (const l of rec.http || []) console.log('[control] ' + name + ' | http ' + l);
     } catch (e) { rec.error = String(e.message || e).slice(0, 300); }
     try { wc.debugger.detach(); } catch (e) { /* gone */ }
     try { win.destroy(); } catch (e) { /* gone */ }

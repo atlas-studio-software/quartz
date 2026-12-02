@@ -42,12 +42,16 @@ const only = opt('only', '');
 const LIST = only ? SITES.filter((u) => only.split(',').some((h) => u.includes(h))) : SITES;
 const ELECTRON = path.join(APP, 'node_modules', 'electron', 'dist', 'electron.exe');
 
-const { PROBE, verdict, siteName } = require('./site-sweep-shared');
+const { PROBE, verdict, siteName, bareUrl, chat } = require('./site-sweep-shared');
+// --chat: on chatgpt.com, send one short impersonal prompt after the load and look again (site-sweep-shared chat)
+const CHAT = argv.includes('--chat');
+const isChat = (url) => CHAT && new URL(url).hostname === 'chatgpt.com';
 
 /** Record one guest page's events on a CDP connection: console errors, exceptions, failed requests, the main response. */
 function recorder(cdp) {
   const r = { errors: [], failed: [], status: null, mainUrl: null, requests: 0 };
   const docIds = new Set();
+  const urls = new Map();   // requestId -> the request's address without its query (failed lines name it)
   cdp.ws.on('message', (raw) => {
     let m; try { m = JSON.parse(String(raw)); } catch (e) { return; }
     if (!m.method) return;
@@ -61,11 +65,14 @@ function recorder(cdp) {
       r.errors.push('log ' + p.entry.source + ': ' + String(p.entry.text).slice(0, 300) + (p.entry.url ? ' <' + String(p.entry.url).slice(0, 160) + '>' : ''));
     } else if (m.method === 'Network.requestWillBeSent') {
       r.requests++;
+      if (p.request && p.request.url) urls.set(p.requestId, (p.request.method || '') + ' ' + bareUrl(p.request.url));
       if (p.type === 'Document' && (!p.frameId || p.loaderId === p.requestId)) docIds.add(p.requestId);
     } else if (m.method === 'Network.responseReceived' && p.type === 'Document' && docIds.has(p.requestId)) {
       r.status = p.response.status; r.mainUrl = p.response.url;
+    } else if (m.method === 'Network.responseReceived' && p.response && p.response.status >= 400) {
+      (r.http = r.http || []).push(p.response.status + ' ' + (urls.get(p.requestId) || bareUrl(p.response.url)));
     } else if (m.method === 'Network.loadingFailed') {
-      r.failed.push((p.type || '?') + ' ' + (p.blockedReason ? 'blocked:' + p.blockedReason : p.corsErrorStatus ? 'cors:' + p.corsErrorStatus.corsError : p.errorText) + (p.canceled ? ' (canceled)' : ''));
+      r.failed.push((p.type || '?') + ' ' + (p.blockedReason ? 'blocked:' + p.blockedReason : p.corsErrorStatus ? 'cors:' + p.corsErrorStatus.corsError : p.errorText) + (p.canceled ? ' (canceled)' : '') + ' ' + (urls.get(p.requestId) || '?'));
     }
   });
   return r;
@@ -110,6 +117,20 @@ async function quartzPass(pass, launch, check, say, dirName) {
       if (rec.probe && rec.probe.textLen < 20) { await sleep(8000); rec.late = true; try { rec.probe = await g.ev(PROBE); } catch (e) { /* keep the first */ } }
       const png = name + (tag === pass ? '' : '-' + tag) + '.png';
       try { await g.shot(path.join(dir, png)); rec.png = png; } catch (e) { rec.pngError = e.message; }
+      if (isChat(url)) {
+        const before = { errors: r.errors.length, failed: r.failed.length, http: (r.http || []).length };
+        const send = async (method, params) => { const m = await g.send(method, params); if (m && m.error) throw new Error(method + ': ' + m.error.message); return m.result; };
+        rec.chat = await chat(send, (e) => g.ev(e), sleep);
+        rec.chat.before = before;
+        try { rec.chat.probe = await g.ev(PROBE); } catch (e) { rec.chat.probeError = e.message.slice(0, 200); }
+        const png2 = png.replace(/\.png$/, '-chat.png');
+        try { await g.shot(path.join(dir, png2)); rec.chat.png = png2; } catch (e) { rec.chat.pngError = e.message; }
+        say(tag + ' ' + name + ' chat: composer ' + rec.chat.composer + ', typed by ' + rec.chat.typedBy + ' (reads ' + JSON.stringify(rec.chat.seen) + '), sent ' + rec.chat.sent +
+          ', then ' + JSON.stringify(rec.chat.probe && rec.chat.probe.text ? rec.chat.probe.text.slice(0, 160) : rec.chat.probeError || null) + (rec.chat.error ? ' ERROR ' + rec.chat.error : ''));
+      }
+      for (const l of r.errors) say(tag + ' ' + name + ' | ' + l);
+      for (const l of r.failed) say(tag + ' ' + name + ' | failed ' + l);
+      for (const l of r.http || []) say(tag + ' ' + name + ' | http ' + l);
       g.close();
       await c.ev('closeTab(' + id + '), 1').catch(() => 0);
     } catch (e) {
@@ -150,7 +171,7 @@ function controlPass(check, say, dirName) {
   const dir = path.join(OUT, dirName || 'control');
   fs.mkdirSync(dir, { recursive: true });
   return new Promise((resolve) => {
-    const child = spawn(ELECTRON, [path.join(APP, 'tools', 'site-sweep-control.js'), '--out=' + dir, '--wait=' + WAIT, '--sites=' + LIST.join(',')], { cwd: path.join(APP, 'tools'), stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(ELECTRON, [path.join(APP, 'tools', 'site-sweep-control.js'), '--out=' + dir, '--wait=' + WAIT, '--sites=' + LIST.join(','), ...(CHAT ? ['--chat'] : [])], { cwd: path.join(APP, 'tools'), stdio: ['ignore', 'pipe', 'pipe'] });
     let buf = '';
     child.stdout.on('data', (d) => { buf += d; });
     child.stderr.on('data', (d) => { buf += d; });
