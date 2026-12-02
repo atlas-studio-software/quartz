@@ -59,6 +59,74 @@ const INJECT_CHANNEL = '@ghostery/adblocker/inject-cosmetic-filters';
 const MUTATION_CHANNEL = '@ghostery/adblocker/is-mutation-observer-enabled';
 const FRAME_TYPES = ['mainFrame', 'subFrame'];
 
+/*
+ * The page a request belongs to.
+ *
+ * Ghostery's Electron adapter (fromElectronDetails) takes the request's
+ * source -- the page every $domain, $third-party and allowlist rule is judged
+ * against -- from details.referrer. The referrer is what the page CHOSE to
+ * send, not where the request came from: a page with
+ * `Referrer-Policy: no-referrer` sends none, so the allowlist's
+ * `@@*$domain=<host>` (main.js allowRulesFor) never matched it and an
+ * allowlisted site was still blocked; `$domain=` rules judged no page at all.
+ *
+ * So the source is taken from what Electron knows about the request:
+ *   - a page load (mainFrame): the URL being loaded is the page;
+ *   - anything a frame asked for (subresources, subframes, beacons sent while
+ *     the frame is alive, dedicated workers' requests when Electron ties them
+ *     to the frame): the TOP-level document of that frame (frame.top.url), so
+ *     an ad inside an iframe is judged against the tab's site;
+ *   - no frame (it navigated or closed before the request was seen, e.g. a
+ *     beacon at unload; a service or shared worker): the referrer if it is a
+ *     real web address -- that is the page that sent it, while the tab may
+ *     already show the next one; workers' scripts are same-origin, so their
+ *     referrer names the right site;
+ *   - else the tab's current URL (details.webContents.getURL()).
+ * about:, blob: and data: addresses name no site and are skipped at every step.
+ * When nothing better is known the referrer stays as it was.
+ *
+ * Every read is guarded: a frame that is gone mid-request throws in Electron,
+ * and a request must still be answered.
+ */
+const PAGE_URL = /^(https?|wss?|file):/i;
+function usablePage(u) { return typeof u === 'string' && PAGE_URL.test(u); }
+
+function pageOf(details) {
+  if (!details) return '';
+  if (details.resourceType === 'mainFrame') return usablePage(details.url) ? details.url : (details.referrer || '');
+  let frame = null;
+  try { frame = details.frame || null; } catch { frame = null; }
+  if (frame) {
+    let top = null;
+    try { top = frame.top || frame; } catch { top = frame; }
+    let u = '';
+    try { u = top.url; } catch { u = ''; }
+    if (usablePage(u)) return u;
+  }
+  if (usablePage(details.referrer)) return details.referrer;
+  let wc = null;
+  try { wc = details.webContents || null; } catch { wc = null; }
+  if (wc && typeof wc.getURL === 'function') {
+    let u = '';
+    try { u = wc.getURL(); } catch { u = ''; }
+    if (usablePage(u)) return u;
+  }
+  return details.referrer || '';
+}
+
+/**
+ * The details as the engine should see them: the same object when the
+ * referrer already names the page (no allocation on the common path), else a
+ * shallow copy with `referrer` set to the page. Electron's own object is never
+ * changed.
+ */
+function withPage(details) {
+  if (!details) return details;
+  const page = pageOf(details);
+  if (page === (details.referrer || '')) return details;
+  return Object.assign({}, details, { referrer: page });
+}
+
 /* A sub-millisecond clock for the time counters; Date.now as a last resort. */
 const perfNow = (typeof performance !== 'undefined' && performance && typeof performance.now === 'function')
   ? () => performance.now() : () => Date.now();
@@ -108,7 +176,7 @@ function createAdblockHooks(d) {
   function onBeforeRequest(details, callback) {
     const t0 = clock();
     bump(counts.request, details);
-    relay('onBeforeRequest', details, callback);
+    relay('onBeforeRequest', withPage(details), callback);
     const ms = clock() - t0;
     time.requestMs += ms;
     if (ms > time.requestMaxMs) time.requestMaxMs = ms;
@@ -119,7 +187,7 @@ function createAdblockHooks(d) {
     bump(counts.headers, details);
     const t = details && details.resourceType;
     if (t === 'mainFrame' || t === 'subFrame') {
-      relay('onHeadersReceived', details, callback);
+      relay('onHeadersReceived', withPage(details), callback);
     } else {
       // Not a page or a frame: the engine's answer would be {} -- give it without the call.
       time.headersGated++;
@@ -229,4 +297,4 @@ function createAdblockHooks(d) {
     _handlers: { onBeforeRequest, onHeadersReceived, onInjectCosmeticFilters, onIsMutationObserverEnabled } };
 }
 
-module.exports = { createAdblockHooks, FRAME_TYPES, INJECT_CHANNEL, MUTATION_CHANNEL };
+module.exports = { createAdblockHooks, pageOf, withPage, FRAME_TYPES, INJECT_CHANNEL, MUTATION_CHANNEL };
