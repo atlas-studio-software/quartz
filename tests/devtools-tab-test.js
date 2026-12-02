@@ -40,7 +40,7 @@ if (D) {
       isDevToolsOpened: () => g.open,
     };
   }
-  const T = (wc, wcId, sender) => D.toggleTabDevTools({ wcId, sender: sender || chrome, fromId: (id) => (wc && id === wc.g.id ? wc : null) });
+  const T = (wc, wcId, sender) => D.toggleTabDevTools({ wcId, sender: sender === undefined ? chrome : sender, fromId: (id) => (wc && id === wc.g.id ? wc : null) });
   const ok = guest();
   const r1 = T(ok, 10);
   check(r1.ok === true && r1.open === true && ok.g.toggles === 1, 'the active tab\'s guest: devtools toggled once and open', r1);
