@@ -244,7 +244,7 @@ function createAdblockHooks(d) {
   const counts = { request: Object.create(null), headers: Object.create(null), since: now() };
   // Time inside each hook (ms, summed) and its slowest single call; plain numbers, bumped in place.
   const time = { requestMs: 0, headersMs: 0, requestMaxMs: 0, headersMaxMs: 0, headersGated: 0 };
-  const inject = { calls: { top: 0, sub: 0 }, scripts: { top: 0, sub: 0 }, joined: 0, separate: 0, failed: 0 };
+  const inject = { calls: { top: 0, sub: 0 }, scripts: { top: 0, sub: 0 }, joined: 0, separate: 0, failed: 0, skippedSub: 0 };
 
   function bump(table, details) {
     const t = (details && details.resourceType) || 'other';
@@ -315,13 +315,22 @@ function createAdblockHooks(d) {
     if (scheme !== 'http:' && scheme !== 'https:') return undefined;
     const blocker = d.getBlocker();
     if (!blocker) return undefined;
+    // A frame inside the page: the adapter would put that frame host's CSS and scriptlets on
+    // event.sender, the TOP page, which is the wrong page. Nothing is injected for it, and it is
+    // counted (inject.skippedSub) so the shield's hook line can say so. Today no iframe asks
+    // (guests keep nodeIntegrationInSubFrames off, so the library's preload runs in main frames
+    // only; iframe-scriptlets-e2e.js measures it): this guard keeps that true if one ever does.
+    if (!isTopFrame(event)) {
+      inject.skippedSub++;
+      return undefined;
+    }
     const sender = event && event.sender;
     if (!sender || typeof sender.executeJavaScript !== 'function') return blocker.onInjectCosmeticFilters(event, url, msg);
     // The library's handler runs as it is (which rules, which CSS, inserted by it), but the
     // scriptlets it would put in one executeJavaScript at a time are collected here and go in
     // as ONE script (joinScriptlets). Where they run is unchanged: the library's
-    // event.sender.executeJavaScript, i.e. the tab's top frame, even when an iframe asked
-    // (a known trait of the adapter, index.js onInjectCosmeticFilters; not changed here).
+    // event.sender.executeJavaScript, i.e. the tab's top frame -- which is right, since only the
+    // top frame gets this far (the guard above).
     const scripts = [];
     const ev = {
       frameId: event.frameId,
@@ -417,15 +426,17 @@ function createAdblockHooks(d) {
       headersMs: Math.round(time.headersMs * 100) / 100,
       requestMaxMs: Math.round(time.requestMaxMs * 100) / 100,
       headersMaxMs: Math.round(time.headersMaxMs * 100) / 100,
-      // Scriptlet injections: how many asked from the top frame vs an iframe (both run in the
-      // top frame, see onInjectCosmeticFilters), how many scripts they held, how many went in
-      // joined, how many had to go in on their own, how many executeJavaScript calls failed.
+      // Scriptlet injections: how many asked from the top frame vs an iframe, how many scripts
+      // they held, how many went in joined, how many had to go in on their own, how many
+      // executeJavaScript calls failed, and how many requests from inside a frame were skipped
+      // (nothing injected: the adapter would have put them on the top page).
       inject: {
         calls: Object.assign({}, inject.calls),
         scripts: Object.assign({}, inject.scripts),
         joined: inject.joined,
         separate: inject.separate,
         failed: inject.failed,
+        skippedSub: inject.skippedSub,
       },
       // $redirect stand-ins (adblock-standins.js): redirects moved off data:, bodies served,
       // requests blocked because the scheme is off; `off` holds the reason when it is.

@@ -17,8 +17,8 @@
  * helper pattern of the real list's wrapper (state kept on the helper function, toString wrapped on
  * first use, the state looked up through the helper's global name).
  *
- * Also pinned, as it is today and KNOWN: an iframe's scriptlets run in the tab's top frame (the
- * adapter calls event.sender.executeJavaScript, never the frame that asked). Not changed here.
+ * Also pinned: an iframe's request injects nothing (the adapter would call event.sender.executeJavaScript,
+ * i.e. the TOP frame, never the frame that asked; adblock-hooks.js skips it, see adblock-subframe-test.js).
  *
  * ADBLOCK_HOOKS_SRC=<path> runs the same checks on another copy of adblock-hooks.js (fail-first).
  * One summary line: "adblock-scriptlets-once: N passed, M failed".
@@ -184,10 +184,12 @@ function toStringOk(ctx) {
     check(globals === 'undefined,undefined', 'the helpers stay out of the page\'s globals', globals);
   }
 
-  /* ---- 2. a second injection into the same page (another frame's) cannot break the first ---- */
+  /* ---- 2. a second injection into the same page cannot break the first ---- */
+  // (Before the frame guard this second one was an iframe's; a frame's request now injects nothing,
+  // section 5, so the second injection is a top-frame one, as after a same-document navigation.)
   {
     const a = await injectFor('https://two.example/c/1', 'top');
-    const b = await injectFor('https://one.example/embed', 'sub');
+    const b = await injectFor('https://one.example/embed', 'top');
     const p = pageRun(a.sent.concat(b.sent));
     const ts = toStringOk(p.ctx);
     check(p.errors.length === 0 && ts.ok, 'two injections into one page: toString still works', { errors: p.errors, ts });
@@ -213,13 +215,12 @@ function toStringOk(ctx) {
     check(p.errors.length === 0 && toStringOk(p.ctx).ok, 'one scriptlet: runs, toString fine', p.errors);
   }
 
-  /* ---- 5. KNOWN, pinned as it is today: an iframe's scriptlets run in the tab's top frame ---- */
-  // The adapter (index.js onInjectCosmeticFilters) runs every scriptlet through event.sender, the
-  // webContents, whose executeJavaScript is the top frame's -- even when an iframe asked. Raised
-  // separately; this test only pins that (c) did not change it.
+  /* ---- 5. an iframe's request injects nothing: not in the top frame, not in the frame ---- */
+  // The adapter (index.js onInjectCosmeticFilters) would run them through event.sender, the
+  // webContents, i.e. the TOP page. adblock-hooks.js skips such a request (tests/adblock-subframe-test.js).
   {
     const r = await injectFor('https://frame.example/widget', 'sub');
-    check(r.sent.length === 1 && r.framed.length === 0, 'KNOWN: an iframe\'s scriptlets go to the tab\'s top frame (event.sender), not to the frame that asked', { top: r.sent.length, frame: r.framed.length });
+    check(r.sent.length === 0 && r.framed.length === 0, 'an iframe\'s scriptlets are skipped: none go to the top frame (event.sender) or the frame', { top: r.sent.length, frame: r.framed.length });
   }
 
   /* ---- 6. the join itself ---- */
@@ -231,7 +232,8 @@ function toStringOk(ctx) {
     check(false, 'adblock-hooks exports joinScriptlets');
   }
   const st = hooks.stats();
-  check(st.inject && st.inject.calls && st.inject.calls.top >= 4 && st.inject.calls.sub >= 2, 'the hook counts injections asked from the top frame and from iframes', st.inject);
+  check(st.inject && st.inject.calls && st.inject.calls.top >= 5 && st.inject.calls.sub === 0 && st.inject.skippedSub === 1,
+    'the hook counts top-frame injections, and the one iframe request as skipped (none injected)', st.inject);
 
   hooks.disable();
   console.log(`adblock-scriptlets-once: ${pass} passed, ${fail} failed`);

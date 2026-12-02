@@ -186,7 +186,8 @@
       + (top ? ' (' + top + ')' : '') + ' in ' + ms + ' ms. Its response-header hook ran '
       + heads + (heads === 1 ? ' time' : ' times')
       + (hooks.headersFiltered === false ? ' (on every response: this Electron could not limit it).' : ' (pages and frames only).')
-      + standinText(hooks.standins);
+      + standinText(hooks.standins)
+      + skippedSubText(hooks.inject);
   }
 
   /** The $redirect stand-ins (adblock-standins.js): how many, or why they are off. */
@@ -196,6 +197,14 @@
     var n = Number(s.rewritten) || 0;
     if (n <= 0) return '';
     return ' ' + n + (n === 1 ? ' blocked script was' : ' blocked scripts were') + ' swapped for a harmless stand-in.';
+  }
+
+  /** Rule requests from inside a frame, skipped (adblock-hooks.js): they would have landed on the page itself. */
+  function skippedSubText(inject) {
+    var n = inject && typeof inject === 'object' ? Number(inject.skippedSub) || 0 : 0;
+    if (n <= 0) return '';
+    return ' ' + n + (n === 1 ? ' request from inside a frame was' : ' requests from inside frames were')
+      + ' skipped: their hiding rules and scripts would have run on the page itself, not in the frame.';
   }
 
   /**
