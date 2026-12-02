@@ -170,6 +170,8 @@ const TESTS = [
   { name: 'frost-heal', file: 'tests/frost-heal-test.js' },
   // The client hints on the wire equal navigator.userAgentData's brands (clienthints.js): only Electron is taken out.
   { name: 'clienthints', file: 'tests/clienthints-test.js' },
+  // F12 / Ctrl+Shift+I with the chrome focused opens the active tab's devtools (devtools-tab.js), and says why when it can't.
+  { name: 'devtools-tab', file: 'tests/devtools-tab-test.js' },
   // No ad-block scriptlets on chatgpt.com or on a site the user allowlisted (main.js SCRIPTLET_FREE_HOSTS).
   { name: 'adblock-scriptlets', file: 'tests/adblock-scriptlets-test.js' },
   // The ad blocker judges a request against its frame's top page, not the referrer the page chose to send
@@ -206,6 +208,8 @@ const TESTS = [
   // The Home's Now playing island says why it cannot see (no silent "Nothing playing") and shows a
   // playing session that sent no title by its app's name (music.js mediaPush + newtab.js in a vm).
   { name: 'media-island', file: 'tests/media-island-test.js' },
+  // /now art with an empty artHash: pushed once, judged by its bytes, never re-sent every poll (music.js mediaPush).
+  { name: 'media-art', file: 'tests/media-art-test.js' },
   // main.js's media:now waits past the host's own session read (autopause.js refreshWithin) for its answer.
   { name: 'now-budget', file: 'tests/now-budget-test.js' },
   // The Home clock's ink from the picture (clockink.js decide, pure): one side for the block, the 0.5:1
