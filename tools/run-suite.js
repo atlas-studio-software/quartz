@@ -221,6 +221,9 @@ const TESTS = [
   // The Home's Now playing island says why it cannot see (no silent "Nothing playing") and shows a
   // playing session that sent no title by its app's name (music.js mediaPush + newtab.js in a vm).
   { name: 'media-island', file: 'tests/media-island-test.js' },
+  // The island's buttons say when they did not work, and its line follows the song: never left behind after time
+  // away, never dragged back by a frozen or slightly stale host value (page + chrome + main's bridge, fake hosts).
+  { name: 'now-island', file: 'tests/now-island-test.js' },
   // /now art with an empty artHash: pushed once, judged by its bytes, never re-sent every poll (music.js mediaPush).
   { name: 'media-art', file: 'tests/media-art-test.js' },
   // main.js's media:now waits past the host's own session read (autopause.js refreshWithin) for its answer.
