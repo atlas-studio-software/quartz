@@ -297,6 +297,75 @@
     return JSON.stringify(mediaFacts(answer));
   }
 
+  /**
+   * A transport command's answer -> the note the island shows ('' for none).
+   * Fixed words only: a host's reason is a short token (contract: 'held', 'bad cmd', 'no session'; a
+   * host may refuse with 'off'), and main's own reasons are its fixed bridge sentences. Anything else
+   * gets the plain sentence, never the raw text.
+   */
+  function controlNote(cmd, answer) {
+    var a = (answer && typeof answer === 'object') ? answer : {};
+    if (a.ok === true) return '';
+    var reason = str(a.reason);
+    var play = cmd === 'play' || cmd === 'toggle';
+    if (reason === 'held') return play ? 'Can’t play: auto-pause is holding Spotify paused' : 'Can’t control playback: auto-pause is holding it';
+    if (reason === 'off') return 'Can’t control playback: control is turned off in the host app';
+    if (reason === 'no session') return 'Can’t control playback: nothing is playing';
+    if (reason === 'bad cmd') return 'Can’t do that here';
+    if (/^The (Spotify )?bridge [a-z ,']{3,60}$/.test(reason)) return 'Can’t control playback: t' + reason.slice(1);
+    return 'Can’t control playback right now';
+  }
+
+  /* --- now playing: where the song really is --------------------------- */
+
+  /* Under this a step back while playing is noise (a host's stale read), not a seek. */
+  var MEDIA_STEP_BACK_MS = 2000;
+  /* The same positionMs again after this long while playing: the host replayed a frozen value. */
+  var MEDIA_FROZEN_MS = 1000;
+
+  function mediaTrackKey(answer) {
+    var f = mediaFacts(answer);
+    return [f.source, f.title, f.artist, f.album, f.durationMs].join('\u0001');
+  }
+
+  /**
+   * One /now answer, at time `now` (ms), against what we believed -> what to believe.
+   *   prev  null, or { key, playing, raw, rawAt, base, at } (the last result of this function)
+   * The position is base + (now - at) while playing, else base. A new raw value is taken when the
+   * track or its playing state changed, when it is ahead, or when it is 2 s or more behind (a seek).
+   * It is NOT taken when it is the same raw value as before after a second of playing (frozen), or
+   * when it is behind by less than 2 s (stale). `jumped` is true when the taken value moved the line
+   * by more than 2 s from where we believed it was: worth a push even though no drawn field changed.
+   */
+  function mediaTrack(prev, answer, now) {
+    var a = (answer && typeof answer === 'object') ? answer : {};
+    var key = mediaTrackKey(a);
+    var playing = mediaFacts(a).status === 'playing';
+    var raw = num(a.positionMs);
+    var p = prev && typeof prev === 'object' ? prev : null;
+    var same = !!p && p.key === key && p.playing === playing;
+    var believed = p ? (p.base + (p.playing ? Math.max(0, now - p.at) : 0)) : raw;
+    var rawAt = (p && p.key === key && p.raw === raw) ? p.rawAt : now;
+    var take = true;
+    if (same && playing) {
+      if (raw === p.raw && now - p.rawAt >= MEDIA_FROZEN_MS) take = false;
+      else if (raw < believed && believed - raw < MEDIA_STEP_BACK_MS) take = false;
+    }
+    var base = take ? raw : believed;
+    var dur = mediaFacts(a).durationMs;
+    if (dur > 0 && base > dur) base = dur;
+    return {
+      key: key, playing: playing, raw: raw, rawAt: rawAt, base: base, at: now,
+      jumped: same && take && Math.abs(raw - believed) > MEDIA_STEP_BACK_MS
+    };
+  }
+
+  /** Where the song is at `now`, from a mediaTrack result (0 with none). */
+  function mediaPositionAt(track, now) {
+    if (!track) return 0;
+    return Math.round(track.base + (track.playing ? Math.max(0, now - track.at) : 0));
+  }
+
   /** True when the machine is playing something. The idle music's veto. */
   function mediaPlaying(answer) {
     return mediaFacts(answer).status === 'playing';
@@ -1054,6 +1123,11 @@
     mediaHash: mediaHash,
     mediaPlaying: mediaPlaying,
     mediaPush: mediaPush,
+    controlNote: controlNote,
+    mediaTrack: mediaTrack,
+    mediaPositionAt: mediaPositionAt,
+    MEDIA_STEP_BACK_MS: MEDIA_STEP_BACK_MS,
+    MEDIA_FROZEN_MS: MEDIA_FROZEN_MS,
     createAmbientSink: createAmbientSink,
     createFilesSink: createFilesSink,
     create: create

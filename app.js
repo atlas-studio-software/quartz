@@ -1661,6 +1661,12 @@ let mediaStatus = 'none';
 let mediaPollTimer = null;
 let mediaSoonTimer = null;   // the one-shot read after a transport command
 let mediaInFlight = false;
+/* Where the song really is (music.js mediaTrack): the last positionMs we believed and when, so a
+   frozen or slightly stale host value is not believed and a page shown later starts where the song is. */
+let mediaTrackState = null;
+/* The next answer is pushed even if no drawn field moved: the poll has just (re)started (window
+   focus, the Home shown again), so the page's line is re-synced to the song once. */
+let mediaResync = false;
 
 /** The music group, or null when settings.js predates it. */
 function musicSettings() {
@@ -1891,6 +1897,8 @@ function syncMediaPolling() {
   if (want === (mediaPollTimer != null)) return;
   if (want) {
     mediaPollTimer = window.setInterval(pollMediaOnce, MEDIA_POLL_MS);
+    // Back after time away: whatever the page believed may be stale, so the first answer re-syncs it.
+    mediaResync = true;
     pollMediaOnce();   // the first answer should not wait two seconds
   } else {
     window.clearInterval(mediaPollTimer);
@@ -1925,14 +1933,20 @@ function pollMediaOnce() {
 /**
  * One answer: the idle music's veto first (status 'playing' means the machine
  * is playing something), then a push to the guest — but only when a field the
- * page actually draws has moved. positionMs is not one of those fields: the
- * page interpolates it between pushes, so including it would mean one IPC
- * every two seconds for ever.
+ * page actually draws has moved, the poll has just (re)started (mediaResync),
+ * or the song is somewhere else than we believed by more than 2 s (a seek).
+ * A plain poll whose positionMs only moved on with the clock pushes nothing:
+ * the page interpolates it between pushes, so including it would mean one IPC
+ * every two seconds for ever. positionMs goes out as where we believe the song
+ * is (music.js mediaTrack): a frozen or slightly stale host value is not it.
  */
 function takeMediaAnswer(answer) {
   const lib = window.MusicPlayer;
   if (!lib || typeof lib.mediaPush !== 'function') return;
   mediaAnswer = answer;
+  const now = performance.now();
+  const track = typeof lib.mediaTrack === 'function' ? lib.mediaTrack(mediaTrackState, answer, now) : null;
+  mediaTrackState = track;
   const built = lib.mediaPush(answer, mediaSeen, false);
   mediaSeen = { hash: built.hash, artHash: built.artHash, art: built.art };
   const status = lib.mediaFacts(answer).status;
@@ -1940,17 +1954,30 @@ function takeMediaAnswer(answer) {
     mediaStatus = status;
     syncMusicPlayback();   // Spotify starting is what pauses the idle music
   }
-  if (built.changed) pushMediaToTab(getActiveTab(), built.payload);
+  const resync = mediaResync;
+  mediaResync = false;
+  if (!built.changed && !resync && !(track && track.jumped)) return;
+  // Only the position moved: the page is sent what it already shows, art included (a push without
+  // art would clear the picture), with the position re-synced.
+  const payload = built.changed ? built.payload : lib.mediaPush(answer, mediaSeen, true).payload;
+  if (track) payload.positionMs = lib.mediaPositionAt(track, now);
+  pushMediaToTab(getActiveTab(), payload);
 }
 
 /**
  * The last answer as a guest that knows nothing should see it: the art we are
- * holding travels with it, because a page that has just loaded has no image.
+ * holding travels with it, because a page that has just loaded has no image,
+ * and its position moved on to now (the answer may be a while old: no polls
+ * run while the window is away).
  */
 function freshMediaPayload() {
   const lib = window.MusicPlayer;
   if (!lib || typeof lib.mediaPush !== 'function' || !mediaAnswer) return null;
-  return lib.mediaPush(mediaAnswer, mediaSeen, true).payload;
+  const payload = lib.mediaPush(mediaAnswer, mediaSeen, true).payload;
+  if (mediaTrackState && typeof lib.mediaPositionAt === 'function') {
+    payload.positionMs = lib.mediaPositionAt(mediaTrackState, performance.now());
+  }
+  return payload;
 }
 
 /** One now-playing payload to one new-tab guest. Memoised like the rest. */
@@ -2003,9 +2030,24 @@ function handleMediaLine(tab, viewEl, text) {
       pollMediaOnce();
     }, 250);
   };
-  if (pending && typeof pending.then === 'function') pending.then(soon, soon);
-  else soon();
+  // What the host said: a refusal ({ ok: false, reason }) or no host at all is a note on the island,
+  // never silence (music.js controlNote: fixed words, never the raw reason). ok: true clears a note.
+  const answered = (r) => { noteMediaControl(tab, lib, req.cmd, r); soon(); };
+  if (pending && typeof pending.then === 'function') pending.then(answered, () => answered({ ok: false, reason: 'error' }));
+  else answered({ ok: false, reason: 'error' });
   return true;
+}
+
+/** One transport answer to the island that asked: a note, or the end of one. Sent only when it says something. */
+function noteMediaControl(tab, lib, cmd, answer) {
+  const text = lib && typeof lib.controlNote === 'function' ? lib.controlNote(cmd, answer) : '';
+  if (!text && !tab.mediaNoted) return;
+  if (!isViewUsable(tab) || !isNewTabUrl(tab.url)) return;
+  tab.mediaNoted = !!text;
+  try {
+    const pending = tab.viewEl.executeJavaScript('window.__mediaNote && window.__mediaNote(' + JSON.stringify({ cmd, text }) + ')');
+    if (pending && typeof pending.catch === 'function') pending.catch(() => { tab.mediaNoted = true; });
+  } catch (err) { tab.mediaNoted = true; }
 }
 
 /**

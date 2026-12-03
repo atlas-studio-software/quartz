@@ -1536,6 +1536,20 @@ let mediaAt = 0;
 let mediaArtKey = null;
 let mediaTimer = 0;
 
+/* A transport press that did not work says so on the second line for this long
+   (the chrome's words, music.js controlNote), then the artist comes back. */
+const MEDIA_NOTE_MS = 4000;
+let mediaNote = '';
+let mediaNoteTimer = 0;
+
+/* Under this, a step back while playing is a host's stale read, not a seek; the
+   same positionMs again after MEDIA_FROZEN_MS of playing is a frozen read. Both
+   are ignored: the line keeps running from what it believed. */
+const MEDIA_STEP_BACK_MS = 2000;
+const MEDIA_FROZEN_MS = 1000;
+/* The last positionMs pushed and when it was first seen, per track. */
+let mediaRaw = { key: '', value: -1, at: 0 };
+
 /** One line of text, trimmed and collapsed. '' for "the session did not say". */
 function mediaText(value) {
   if (value === null || value === undefined) return '';
@@ -1631,7 +1645,11 @@ function paintMedia() {
   const blind = !mediaData.ok;
   setText(mediaTitle, live ? (mediaData.title || mediaAppName(mediaData.source))
     : (blind ? 'Can\u2019t see what\u2019s playing' : 'Nothing playing'));
-  setText(mediaArtist, live ? mediaData.artist : (blind ? (mediaData.reason || 'no answer') : ''));
+  setText(mediaArtist, mediaNote || (live ? mediaData.artist : (blind ? (mediaData.reason || 'no answer') : '')));
+  if (mediaModule) {
+    if (mediaNote) mediaModule.setAttribute('data-media-note', '');
+    else mediaModule.removeAttribute('data-media-note');
+  }
   paintMediaArt();
 
   if (mediaToggle) {
@@ -1688,10 +1706,34 @@ function wireMedia() {
   paintMedia();
 }
 
+/**
+ * Where the line should start for a push: the pushed positionMs, unless the
+ * same track was already playing and still is, and that value is the same one
+ * again after a second (frozen) or less than 2 s behind where the line already
+ * is (stale). A real seek back (2 s or more) and anything ahead are taken.
+ */
+function mediaStartFor(next, status, now) {
+  const value = mediaMs(next.positionMs);
+  const key = [mediaText(next.source), mediaText(next.title), mediaText(next.artist),
+    mediaText(next.album), mediaMs(next.durationMs)].join('\u0001');
+  const wasPlaying = mediaState() === 'playing';
+  const believed = mediaData.positionMs + (wasPlaying ? Math.max(0, now - mediaAt) : 0);
+  const sameTrack = key === mediaRaw.key;
+  let start = value;
+  if (sameTrack && wasPlaying && status === 'playing') {
+    if (value === mediaRaw.value && now - mediaRaw.at >= MEDIA_FROZEN_MS) start = Math.round(believed);
+    else if (value < believed && believed - value < MEDIA_STEP_BACK_MS) start = Math.round(believed);
+  }
+  if (!(sameTrack && value === mediaRaw.value)) mediaRaw = { key, value, at: now };
+  return start;
+}
+
 window.__applyMedia = function (data) {
   const next = (data && typeof data === 'object') ? data : {};
   const status = String(next.status == null ? '' : next.status).toLowerCase();
   const art = (typeof next.art === 'string' && next.art) ? next.art : null;
+  const now = performance.now();
+  const start = mediaStartFor(next, MEDIA_LIVE[status] ? status : 'none', now);
 
   mediaData = {
     /* A push with no `ok` at all is a push from something that answered:
@@ -1703,13 +1745,13 @@ window.__applyMedia = function (data) {
     artist: mediaText(next.artist),
     album: mediaText(next.album),
     status: MEDIA_LIVE[status] ? status : 'none',
-    positionMs: mediaMs(next.positionMs),
+    positionMs: start,
     durationMs: mediaMs(next.durationMs),
     art: art,
     canNext: !!next.canNext,
     canPrev: !!next.canPrev
   };
-  mediaAt = performance.now();
+  mediaAt = now;
 
   paintMedia();
   scheduleMediaTick();
@@ -1721,10 +1763,30 @@ window.__applyMedia = function (data) {
   return window.__media();
 };
 
+/**
+ * A transport press's answer, from the chrome: { cmd, text }. A text is shown
+ * on the second line for MEDIA_NOTE_MS (no silent failures); '' ends a note.
+ */
+window.__mediaNote = function (data) {
+  const text = mediaText(data && data.text);
+  if (mediaNoteTimer) { clearTimeout(mediaNoteTimer); mediaNoteTimer = 0; }
+  mediaNote = text;
+  if (text) {
+    mediaNoteTimer = setTimeout(function () {
+      mediaNoteTimer = 0;
+      mediaNote = '';
+      paintMedia();
+    }, MEDIA_NOTE_MS);
+  }
+  paintMedia();
+  return window.__media();
+};
+
 /** What the module actually shows, for tests. */
 window.__media = function () {
   return {
     state: mediaState(),
+    note: mediaNote,
     title: mediaTitle ? mediaTitle.textContent : '',
     artist: mediaArtist ? mediaArtist.textContent : '',
     source: mediaData.source,
