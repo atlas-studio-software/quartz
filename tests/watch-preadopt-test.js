@@ -66,7 +66,7 @@ function world(testOpts) {
     WebContentsView: FakeView,
     send: (ch, p) => sent.push([ch, p]),
     getWindow: () => win,
-    isChromeSender: () => true,
+    isChromeSender: (event) => !(event && event.notChrome),
     log: (l) => logs.push(l),
     drmArg: () => '--quartz-drm-sites=test',
     timers,
@@ -75,7 +75,9 @@ function world(testOpts) {
   pm.registerIpc();
   const guest = (id) => { const g = fakeContents(id, { hostWebContents: win.webContents }); guests[id] = g; return g; };
   const ipc = (ch, p) => handlers[ch]({}, p || {});
-  return { pm, logs, sent, views, guest, ipc, timers, chrome };
+  // the same ask from anything but the chrome (a guest page, a sheet): what it gets back, or the error
+  const ipcFrom = (ch, p) => { try { return { r: handlers[ch]({ notChrome: true }, p || {}) }; } catch (e) { return { err: String((e && e.message) || e) }; } };
+  return { pm, logs, sent, views, guest, ipc, ipcFrom, timers, chrome };
 }
 /** The guest's first main-frame navigation, as Electron 44 emits it (a details object first). */
 function nav(g, url) { g.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false }, url, false, true); }
@@ -194,6 +196,11 @@ if (hasApi) {
     [gs[2], tab, gs[0], gs[3], gs[1]].forEach((g) => w.pm.didAttach(g));
     nav(gs[3], srcs[3][1]); nav(tab, 'https://example.com/'); nav(gs[1], srcs[1][1]); nav(gs[0], srcs[0][1]); nav(gs[2], srcs[2][1]);
     check(gs.every((g) => g.listenerCount('will-navigate') === 1) && tab.listenerCount('will-navigate') === 0, 'four tiles and a tab out of order: each guest matched to its own attach', gs.map((g) => g.listenerCount('will-navigate')));
+    const held = gs.map((g) => w.ipc('watch-player:alive', { wcId: g.id }).service);
+    check(held.join(',') === 'youtube,disney,hulu,espn', 'four tiles: the chrome can read which service main guards each as (alive.service)', held);
+    const other = w.ipcFrom('watch-player:alive', { wcId: gs[1].id });
+    check(!other.r && /not the chrome/.test(other.err || ''), 'alive (and its service) answers the chrome only: any other sender gets nothing', other);
+    check(w.ipc('watch-player:alive', { wcId: 99 }).service === '', 'alive: a guest main does not guard has no service');
     const svcs = gs.map((g) => { const r = w.ipc('watch-player:adopt', { wcId: g.id }); return r && r.again; });
     check(svcs.every(Boolean), 'four tiles: each already guarded when the chrome asks at dom-ready', svcs);
     // the tab started while tiles were still waiting: it matched none of them, which is said (loud on purpose)

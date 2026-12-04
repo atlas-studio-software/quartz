@@ -693,6 +693,8 @@ function create(deps) {
     on('watch-player:alive', (p) => ({
       alive: !!(webContentsApi && Number.isInteger(p.wcId) && (() => { try { const c = webContentsApi.fromId(p.wcId); return !!c && !c.isDestroyed(); } catch { return false; } })()),
       adopted: Number.isInteger(p.wcId) && players.has(p.wcId),
+      // the service main guards this player as ('' when not adopted): read only, the chrome's own ask
+      service: Number.isInteger(p.wcId) && players.has(p.wcId) ? players.get(p.wcId).service : '',
     }));
     on('watch-player:memory', () => memory());
     on('watch-player:escape', (p) => {
