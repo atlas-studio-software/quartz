@@ -34,6 +34,8 @@ const PREFIX = opt('prefix', 'lumen-n-multiview');
 // The playing video: a synthetic clip (testsrc2 + a sine tone), never a real recording.
 const { CLIP, sendClip } = require('./tests/fixture-clip');
 const FREE_FILE = path.join(os.tmpdir(), 'quartz-multiview-free-' + process.pid + '.txt');
+// main's attach steps and the chrome's adopt asks, one JSON line each (QUARTZ_TEST_ADOPT_TRACE): section 13's evidence
+const ADOPT_TRACE = path.join(os.tmpdir(), 'quartz-multiview-adopt-' + process.pid + '.jsonl');
 const LIMIT_TEXT = 'Too many people are using your account right now. Stop playing on another device to continue.';
 
 /* ---- the local servers ----------------------------------------------------------------------- */
@@ -140,6 +142,7 @@ run('watch-multiview-e2e', async ({ check, launch, say, profileDir }) => {
     QUARTZ_TEST_VMP: 'signed',
     QUARTZ_PLAYER_FREE_FILE: FREE_FILE,
     QUARTZ_TEST_WINDOW_SIZE: SIZE,
+    QUARTZ_TEST_ADOPT_TRACE: ADOPT_TRACE,
   };
   const results = { size: SIZE, perTiles: [] };
   try {
@@ -571,8 +574,26 @@ run('watch-multiview-e2e', async ({ check, launch, say, profileDir }) => {
       check(tiles.length === 4 && held.every((h) => h.main && h.main.adopted === true && h.main.service === h.want) &&
         new Set(held.map((h) => h.want)).size === 4,
         'a four-tile burst: main guards every tile, each with its own service', held);
-      const lines = logNow().slice(logAt).split('\n').filter((l) => /not guarded at attach|matched no marked player/.test(l));
-      check(lines.length === 0, 'a four-tile burst: no tile was left unguarded at attach or matched to another', lines);
+      // The order main saw: every will-attach and did-attach of the burst, in the order they came, with their seq.
+      // Main pairs a guest with the marked attach just before its own did-attach, so the burst must come as
+      // will, did, will, did..., one to one; anything else is said here with the numbers.
+      const traceAll = () => { try { return fs.readFileSync(ADOPT_TRACE, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (e) { return []; } };
+      const ids = tiles.map((t) => t.wcId);
+      const wills = traceAll().filter((x) => x.kind === 'will-attach' && burst.some(([u]) => x.src === u));
+      const firstSeq = wills.length ? Math.min(...wills.map((x) => x.seq)) : Infinity;
+      const order = traceAll().filter((x) => (x.kind === 'will-attach' || x.kind === 'did-attach') && x.seq >= firstSeq)
+        .map((x) => ({ kind: x.kind, seq: x.seq, wcId: x.wcId, src: x.src ? String(x.src).replace(/^http:\/\/127\.0\.0\.1:\d+/, '') : undefined, n: x.n, claimed: x.claimed }));
+      say('burst attach order ' + JSON.stringify(order));
+      const steps = order.filter((x) => x.kind === 'will-attach' || ids.indexOf(x.wcId) >= 0).slice(0, 8);
+      const paired = steps.length === 8 && steps.every((x, i) => (i % 2 === 0 ? x.kind === 'will-attach' : (x.kind === 'did-attach' && x.seq === steps[i - 1].seq)));
+      check(wills.length === 4 && paired, 'a four-tile burst: will-attach and did-attach came one to one, in order (will, did, will, did...)', steps);
+      // the chrome's own ask at dom-ready (adopt trace lines have no kind): main had already guarded each tile
+      const asks = ids.map((id) => { const a = traceAll().filter((x) => !x.kind && x.wcId === id); return { wcId: id, again: a.length ? a[0].again : null }; });
+      check(asks.length === 4 && asks.every((a) => a.again === true), 'a four-tile burst: each tile was guarded at attach (the chrome\'s dom-ready ask is "again")', asks);
+      // an unclaimed entry is said 10 s after its attach: wait past that before reading the log
+      await sleep(11000);
+      const lines = logNow().slice(logAt).split('\n').filter((l) => /not guarded at attach|matched no marked player|attach order/.test(l));
+      check(lines.length === 0, 'a four-tile burst: no tile was left unguarded at attach or matched to another (log read 11 s after)', lines);
       await chrome.ev('WatchPlayer.close("e2e"), 1');
       await sleep(600);
     }
@@ -580,6 +601,7 @@ run('watch-multiview-e2e', async ({ check, launch, say, profileDir }) => {
     await q.quit();
   } finally {
     try { fs.unlinkSync(FREE_FILE); } catch (e) { /* none */ }
+    try { fs.unlinkSync(ADOPT_TRACE); } catch (e) { /* none */ }
     srv.close();
     try { await mock.close(); } catch (e) { /* gone */ }
     say('RESULTS ' + JSON.stringify(results));

@@ -457,6 +457,12 @@ run('watch-leak-e2e', async ({ check, launch, say, profileDir }) => {
     try { wins = fs.readFileSync(WINDOW_TRACE, 'utf8').split('\n').filter(Boolean); } catch (e) { wins = []; }
     say('window trace: ' + wins.length + ' line(s); windows: ' + wins.filter((l) => /"kind":"window-created"/.test(l)).length);
     for (const l of wins.filter((x) => /"kind":"window-(created|show|ready-to-show|loaded)"/.test(x)).slice(0, 60)) say('window ' + l);
+    // a native dialog (a message box is no BrowserWindow): its words, matched by time to the watcher's ONINFO line
+    const dialogs = wins.filter((x) => /"kind":"dialog"/.test(x));
+    say('dialogs: ' + dialogs.length);
+    for (const l of dialogs.slice(0, 10)) say('dialog ' + l.split(FY).join('<front>').split(O).join('<other>'));
+    // a guarded player stops an app link itself (counted, said in the bar); it never reaches Quartz's permission ask
+    check(dialogs.length === 0, 'no permission dialog opened during the run (a guarded player answers its own app links)', dialogs.map((l) => l.split(FY).join('<front>').split(O).join('<other>').slice(0, 300)));
     if (EVIDENCE) {
       try {
         fs.mkdirSync(EVIDENCE, { recursive: true });

@@ -560,9 +560,12 @@ const watchLeaks = (() => {
 // TEST ONLY (QUARTZ_TEST_WINDOW_TRACE under --test-profile): one JSON line per window and webContents made,
 // and per window shown or moved, with its native handle, so an e2e whose window watcher saw a test window
 // on the visible desktop can say which window it was and what it showed. A live Quartz names no file.
+// testWindowTrace(o): the same file's writer, for native dialogs (a message box is no BrowserWindow): null when off.
+let testWindowTrace = null;
 if (process.argv.includes('--test-profile') && process.env.QUARTZ_TEST_WINDOW_TRACE) {
   const traceFile = String(process.env.QUARTZ_TEST_WINDOW_TRACE);
   const put = (o) => { try { fs.appendFileSync(traceFile, JSON.stringify(Object.assign({ at: Date.now() }, o)) + '\n'); } catch { /* a trace only */ } };
+  testWindowTrace = put;
   const hwndOf = (bw) => { try { const b = bw.getNativeWindowHandle(); return b.length >= 8 ? b.readBigUInt64LE(0).toString() : String(b.readUInt32LE(0)); } catch { return ''; } };
   const urlOf = (bw) => { try { return bw.webContents.getURL().slice(0, 300); } catch { return ''; } };
   const about = (bw, kind) => {
@@ -2880,17 +2883,20 @@ function askPermission(origin, permission, details) {
   const w = liveWin();
   if (!w) return Promise.resolve(false); // nothing to parent a dialog to
 
+  const box = {
+    type: 'question',
+    buttons: ['Allow', 'Block'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    title: 'Permission request',
+    message: originLabel(origin) + ' wants to ' + permissionPhrase(permission, details),
+    detail: permissionDetail(permission, origin, details),
+  };
+  // TEST ONLY (QUARTZ_TEST_WINDOW_TRACE): the dialog's own words, so a test window on the desktop is named by its text
+  if (testWindowTrace) testWindowTrace({ kind: 'dialog', title: box.title, message: String(box.message).slice(0, 300), detail: String(box.detail || '').slice(0, 300), permission: String(permission) });
   const promise = dialog
-    .showMessageBox(w, {
-      type: 'question',
-      buttons: ['Allow', 'Block'],
-      defaultId: 1,
-      cancelId: 1,
-      noLink: true,
-      title: 'Permission request',
-      message: originLabel(origin) + ' wants to ' + permissionPhrase(permission, details),
-      detail: permissionDetail(permission, origin, details),
-    })
+    .showMessageBox(w, box)
     .then((result) => {
       const allowed = result.response === 0;
       if (permission !== 'openExternal') rememberPermission(origin, permission, allowed);

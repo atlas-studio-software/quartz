@@ -81,8 +81,16 @@ function world(testOpts) {
   const ipcFrom = (ch, p) => { try { return { r: handlers[ch]({ notChrome: true }, p || {}) }; } catch (e) { return { err: String((e && e.message) || e) }; } };
   return { pm, logs, sent, views, guest, ipc, ipcFrom, timers, chrome };
 }
-/** The guest's first main-frame navigation, as Electron 44 emits it (a details object first). */
-function nav(g, url) { g.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false }, url, false, true); }
+/*
+ * What Electron 44 shows main of a new <webview> guest (the cloud e2e's trace, 2026-12-04): at did-attach-webview the
+ * guest is already loading with no URL yet, and did-start-navigation is never emitted for that first navigation. So
+ * these fakes emit none: the first thing main hears is the first page committing (did-navigate), after any server
+ * redirect (did-redirect-navigation, main frame).
+ */
+/** The guest's first page commits (did-navigate is main-frame only: event, url, httpResponseCode, httpStatusText). */
+function commit(g, url) { g.emit('did-navigate', {}, url, 200, 'OK'); }
+/** A server redirect of the guest's main frame, as Electron 44 emits it (a details object first). */
+function redirect(g, url) { g.emit('did-redirect-navigation', { url, isMainFrame: true, isSameDocument: false }, url, false, true); }
 
 const hasApi = typeof PM.create === 'function' && (() => {
   const w = world();
@@ -104,7 +112,7 @@ function attach(w, id, svc, src, extra) {
   const r = w.pm.willAttach(m.webPreferences, m.params);
   const g = w.guest(id);
   w.pm.didAttach(g);
-  nav(g, src);
+  commit(g, src);
   return { r, g, m };
 }
 
@@ -112,10 +120,18 @@ if (hasApi) {
   /* ---- 1. a marked Disney+ player is guarded at attach, before any dom-ready ---- */
   {
     const w = world();
-    const { g, m } = attach(w, 42, 'disney', 'https://www.disneyplus.com/play/abc');
+    const m = marked('disney'); m.params.src = 'https://www.disneyplus.com/play/abc';
+    w.pm.willAttach(m.webPreferences, m.params);
+    const g = w.guest(42);
+    w.pm.didAttach(g);
+    // nothing has been emitted on the guest yet: main pairs it with the marked attach just before its own did-attach
     check(w.ipc('watch-player:alive', { wcId: 42 }).adopted === true && g.listenerCount('will-navigate') === 1 && typeof g.openHandler === 'function',
-      'did-attach: a marked Disney+ player is guarded before its first dom-ready');
+      'did-attach: a marked Disney+ player is guarded at did-attach itself, before any navigation event');
+    check(g.listenerCount('did-start-navigation') === 0, 'the guard does not wait for did-start-navigation (Electron 44 never emits it for the first load)');
     check(!('lumenplayer' in m.webPreferences) && !/lumenplayer/.test(String(m.params.webpreferences || '')), 'the marker is stripped before the guest attaches', m);
+    commit(g, 'https://www.disneyplus.com/play/abc');
+    check(w.ipc('watch-player:alive', { wcId: 42 }).service === 'disney' && w.logs.length === 0, 'its first page is the marked address: kept as Disney+, nothing said', w.logs);
+    check(g.listenerCount('did-navigate') === 0 && g.listenerCount('did-redirect-navigation') === 0, 'only the first page is checked (both listeners go with it)');
     // the guard works on the first load: a cross-site redirect becomes a page sheet, an app link is stopped
     let prevented = false;
     g.emit('will-redirect', { preventDefault() { prevented = true; } }, 'https://away.example/x', false, true);
@@ -170,7 +186,7 @@ if (hasApi) {
     w.pm.willAttach(m.webPreferences, m.params);
     const g = w.guest(46);
     w.pm.didAttach(g);
-    nav(g, 'https://www.disneyplus.com/');
+    commit(g, 'https://www.disneyplus.com/');
     check(g.listenerCount('will-navigate') === 0, 'a misspelled marker key is ignored (not pre-adopted)');
     check(!('lumenplayr' in m.webPreferences) && w.logs.filter((l) => /lumenplayr/.test(l)).length === 1, 'a misspelled marker key is stripped and logged once', { wp: m.webPreferences, logs: w.logs });
   }
@@ -182,32 +198,60 @@ if (hasApi) {
     w.pm.willAttach(wp, params);
     const g = w.guest(47);
     w.pm.didAttach(g);
-    nav(g, 'https://www.disneyplus.com/');
+    commit(g, 'https://www.disneyplus.com/');
     check(g.eventNames().length === 0 && g.openHandler === null && w.logs.length === 0 && JSON.stringify(wp) === '{"contextIsolation":true}',
       'an unmarked <webview> (a tab) is untouched: no guard, no log, its prefs as they were', { events: g.eventNames(), logs: w.logs, wp });
   }
 
-  /* ---- 5. order: four tiles at once, then a tab, each matched to its own attach ---- */
+  /* ---- 5. order: each guest is paired with the one attach just before its own did-attach ---- */
   {
+    // four tiles and a tab, each will-attach followed by its own did-attach (what the burst e2e must show)
     const w = world();
     const srcs = [['youtube', 'https://www.youtube.com/watch?v=a'], ['disney', 'https://www.disneyplus.com/play/b'], ['hulu', 'https://www.hulu.com/watch/c'], ['espn', 'https://www.espn.com/watch/d']];
-    for (const [svc, src] of srcs) { const m = marked(svc); m.params.src = src; w.pm.willAttach(m.webPreferences, m.params); }
-    w.pm.willAttach({}, { src: 'https://example.com/' });
-    const gs = [60, 61, 62, 63].map((id) => w.guest(id)), tab = w.guest(64);
-    // attached and started out of order: each is matched by its own first address, not by order
-    [gs[2], tab, gs[0], gs[3], gs[1]].forEach((g) => w.pm.didAttach(g));
-    nav(gs[3], srcs[3][1]); nav(tab, 'https://example.com/'); nav(gs[1], srcs[1][1]); nav(gs[0], srcs[0][1]); nav(gs[2], srcs[2][1]);
-    check(gs.every((g) => g.listenerCount('will-navigate') === 1) && tab.listenerCount('will-navigate') === 0, 'four tiles and a tab out of order: each guest matched to its own attach', gs.map((g) => g.listenerCount('will-navigate')));
+    const gs = [];
+    srcs.forEach(([svc, src], i) => {
+      const m = marked(svc); m.params.src = src; w.pm.willAttach(m.webPreferences, m.params);
+      const g = w.guest(60 + i); w.pm.didAttach(g); gs.push(g);
+      if (i === 1) { w.pm.willAttach({}, { src: 'https://example.com/' }); const t = w.guest(64); w.pm.didAttach(t); gs.tab = t; }
+    });
+    const tab = gs.tab;
+    check(gs.every((g) => g.listenerCount('will-navigate') === 1) && tab.listenerCount('will-navigate') === 0, 'four tiles and a tab, one to one: each tile guarded at its did-attach, the tab untouched', gs.map((g) => g.listenerCount('will-navigate')));
     const held = gs.map((g) => w.ipc('watch-player:alive', { wcId: g.id }).service);
-    check(held.join(',') === 'youtube,disney,hulu,espn', 'four tiles: the chrome can read which service main guards each as (alive.service)', held);
+    check(held.join(',') === 'youtube,disney,hulu,espn', 'four tiles: each guarded as its own service (alive.service)', held);
+    // the pages commit in another order: each first page is its own marked address, nothing said
+    [3, 0, 2, 1].forEach((i) => commit(gs[i], srcs[i][1])); commit(tab, 'https://example.com/');
+    check(w.logs.length === 0 && gs.map((g) => w.ipc('watch-player:alive', { wcId: g.id }).service).join(',') === 'youtube,disney,hulu,espn', 'four tiles: every first page checks out, nothing said', w.logs);
     const other = w.ipcFrom('watch-player:alive', { wcId: gs[1].id });
     check(!other.r && /not the chrome/.test(other.err || ''), 'alive (and its service) answers the chrome only: any other sender gets nothing', other);
     check(w.ipc('watch-player:alive', { wcId: 99 }).service === '', 'alive: a guest main does not guard has no service');
     const svcs = gs.map((g) => { const r = w.ipc('watch-player:adopt', { wcId: g.id }); return r && r.again; });
     check(svcs.every(Boolean), 'four tiles: each already guarded when the chrome asks at dom-ready', svcs);
-    // the tab started while tiles were still waiting: it matched none of them, which is said (loud on purpose)
-    check(w.logs.length === 1 && /matched no marked player/.test(w.logs[0]) && /example\.com/.test(w.logs[0]),
-      'four tiles and a tab: only the tab is said (its first address matched no marked player)', w.logs);
+    w.timers.fire();
+    check(w.logs.length === 0, 'four tiles: no entry is left to expire', w.logs);
+  }
+  {
+    // two marked attaches before either guest's did-attach: the order says nothing, so neither is paired
+    const w = world();
+    const a = marked('youtube'); a.params.src = 'https://www.youtube.com/watch?v=a'; w.pm.willAttach(a.webPreferences, a.params);
+    const b = marked('hulu'); b.params.src = 'https://www.hulu.com/watch/b'; w.pm.willAttach(b.webPreferences, b.params);
+    const ga = w.guest(65), gb = w.guest(66);
+    w.pm.didAttach(ga); w.pm.didAttach(gb);
+    check(ga.listenerCount('will-navigate') === 0 && gb.listenerCount('will-navigate') === 0 && w.ipc('watch-player:alive', { wcId: 65 }).adopted === false,
+      'two attaches before one did-attach (not one to one): neither guest is guarded at attach, never the wrong service');
+    check(w.logs.filter((l) => /attach order/.test(l) && /not guarded at attach/.test(l)).length === 1, 'out of order: one line says so', w.logs);
+    w.timers.fire();
+    check(w.logs.filter((l) => /not guarded at attach/.test(l) && /10 s/.test(l)).length === 2, 'out of order: both entries expire, each said', w.logs);
+    const r = w.ipc('watch-player:adopt', { wcId: 65, service: 'youtube', origin: 'https://www.youtube.com' });
+    check(r.ok === true && !r.again && w.ipc('watch-player:alive', { wcId: 65 }).service === 'youtube', 'out of order: the chrome\'s dom-ready adopt guards it as before', r);
+  }
+  {
+    // an unmarked attach (a tab) between a marked will-attach and its did-attach breaks the pairing too
+    const w = world();
+    const m = marked('disney'); m.params.src = 'https://www.disneyplus.com/play/q'; w.pm.willAttach(m.webPreferences, m.params);
+    w.pm.willAttach({}, { src: 'https://example.com/' });
+    const t = w.guest(67), g = w.guest(68);
+    w.pm.didAttach(t); w.pm.didAttach(g);
+    check(t.listenerCount('will-navigate') === 0 && g.listenerCount('will-navigate') === 0, 'a tab\'s attach in between: neither the tab nor the player is guarded at attach');
   }
 
   /* ---- 7. entries are one-shot, expire, and only a guest attached after them may claim them ---- */
@@ -217,18 +261,17 @@ if (hasApi) {
     w.pm.didAttach(early);                       // a guest (a tab) attached BEFORE the player's will-attach
     const m = marked('disney'); m.params.src = 'https://www.disneyplus.com/play/z';
     w.pm.willAttach(m.webPreferences, m.params);
-    nav(early, 'https://www.disneyplus.com/play/z');
+    commit(early, 'https://www.disneyplus.com/play/z');
     check(early.listenerCount('will-navigate') === 0, 'a guest attached before the marked attach never claims it, even at the same address');
     const g = w.guest(81);
     w.pm.didAttach(g);
-    nav(g, 'https://www.disneyplus.com/play/z');
-    check(g.listenerCount('will-navigate') === 1, 'the guest attached after it claims it');
+    check(g.listenerCount('will-navigate') === 1, 'the guest attached right after it claims it');
     const g2 = w.guest(82);
     w.pm.didAttach(g2);
-    nav(g2, 'https://www.disneyplus.com/play/z');
-    check(g2.listenerCount('will-navigate') === 0, 'an entry is claimed once: a second guest at the same address is not guarded by it');
-    nav(g, 'https://www.disneyplus.com/other');
-    check(g.listenerCount('did-start-navigation') === 0, 'only the first main-frame navigation is looked at (the listener is gone)');
+    check(g2.listenerCount('will-navigate') === 0, 'an entry is claimed once: the next guest is not guarded by it');
+    commit(g, 'https://www.disneyplus.com/play/z');
+    commit(g, 'https://www.disneyplus.com/other');
+    check(w.logs.length === 0 && w.ipc('watch-player:alive', { wcId: 81 }).service === 'disney', 'only the first page is checked: a later page of the service says nothing', w.logs);
     w.timers.fire();
     check(w.logs.length === 0, 'a claimed entry never expires into a log line', w.logs);
   }
@@ -242,18 +285,54 @@ if (hasApi) {
     check(lines.length === 1 && !/\/watch\/q/.test(lines[0]), 'unclaimed after 10 s: one log line, host only', w.logs);
     const g = w.guest(83);
     w.pm.didAttach(g);
-    nav(g, 'https://www.hulu.com/watch/q');
     check(g.listenerCount('will-navigate') === 0, 'an expired entry matches nothing later');
   }
   {
+    // the first page is not the marked address: said loudly, and the guest falls back to the chrome's dom-ready adopt
     const w = world();
     const m = marked('prime'); m.params.src = 'https://www.primevideo.com/detail/1';
     w.pm.willAttach(m.webPreferences, m.params);
     const g = w.guest(84);
     w.pm.didAttach(g);
-    nav(g, 'https://www.primevideo.com/detail/2');
-    check(g.listenerCount('will-navigate') === 0, 'a first address that is no marked player\'s: not guarded at attach');
-    check(w.logs.filter((l) => /matched no marked player/.test(l) && /www\.primevideo\.com/.test(l) && !/detail/.test(l)).length === 1, 'the mismatch is said in one log line, host only', w.logs);
+    commit(g, 'https://www.primevideo.com/detail/2');
+    check(w.ipc('watch-player:alive', { wcId: 84 }).service === '', 'a first page that is not the marked address: main no longer holds it as Prime Video');
+    check(w.logs.filter((l) => /not the marked address/.test(l) && /www\.primevideo\.com/.test(l) && !/detail/.test(l)).length === 1, 'the mismatch is said in one log line, host only', w.logs);
+    const r = w.ipc('watch-player:adopt', { wcId: 84, service: 'prime', origin: 'https://www.primevideo.com' });
+    check(r.ok === true && w.ipc('watch-player:alive', { wcId: 84 }).service === 'prime', 'the chrome\'s dom-ready adopt then sets the service it knows', r);
+  }
+  {
+    // a tile paired with another tile's attach (Hulu's entry, a Disney+ page): never kept as Hulu
+    const w = world();
+    const m = marked('hulu'); m.params.src = 'https://www.hulu.com/watch/h';
+    w.pm.willAttach(m.webPreferences, m.params);
+    const g = w.guest(86);
+    w.pm.didAttach(g);
+    commit(g, 'https://www.disneyplus.com/play/d');
+    check(w.ipc('watch-player:alive', { wcId: 86 }).service === '' && w.logs.filter((l) => /not the marked address/.test(l)).length === 1, 'another service\'s page under a Hulu entry: the Hulu hold is dropped and said', w.logs);
+    const v0 = w.views.length;
+    const disney = g.openHandler({ url: 'https://www.disneyplus.com/browse', disposition: 'foreground-tab' });
+    check(disney && disney.action === 'deny' && w.views.length === v0 + 1 && g.loads.length === 0,
+      'until the chrome asks, the guard only restricts (no service, no origin: a new-tab link is a page sheet, not loaded in place)', { r: disney, views: w.views.length - v0, loads: g.loads });
+    w.ipc('watch-player:adopt', { wcId: 86, service: 'disney', origin: 'https://www.disneyplus.com' });
+    check(w.ipc('watch-player:alive', { wcId: 86 }).service === 'disney', 'the chrome\'s dom-ready adopt then holds it as Disney+');
+  }
+  {
+    // a server redirect on the same service: Electron 44 shows the hops after the first, so every hop is the service's
+    const w = world();
+    const m = marked('disney'); m.params.src = 'https://www.disneyplus.com/play/r';
+    w.pm.willAttach(m.webPreferences, m.params);
+    const g = w.guest(87);
+    w.pm.didAttach(g);
+    redirect(g, 'https://www.disneyplus.com/home');
+    commit(g, 'https://www.disneyplus.com/home');
+    check(w.logs.length === 0 && w.ipc('watch-player:alive', { wcId: 87 }).service === 'disney', 'a redirect that stays on Disney+: kept, nothing said', w.logs);
+    const w2 = world();
+    w2.pm.willAttach(marked('disney').webPreferences, Object.assign(marked('disney').params, { src: 'https://www.disneyplus.com/play/r' }));
+    const g2 = w2.guest(88);
+    w2.pm.didAttach(g2);
+    redirect(g2, 'https://www.hulu.com/welcome');
+    commit(g2, 'https://www.hulu.com/welcome');
+    check(w2.ipc('watch-player:alive', { wcId: 88 }).service === '' && w2.logs.filter((l) => /not the marked address/.test(l)).length === 1, 'a redirect that ends on another service: the hold is dropped and said', w2.logs);
   }
   {
     const w = world();
@@ -262,7 +341,6 @@ if (hasApi) {
     w.chrome.emit('destroyed');
     const g = w.guest(85);
     w.pm.didAttach(g);
-    nav(g, 'https://www.espn.com/watch/x');
     check(g.listenerCount('will-navigate') === 0 && w.timers.due.every((t) => !t.live), 'its window closed: the entry is dropped, its timer cleared');
   }
 
