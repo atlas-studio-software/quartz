@@ -611,6 +611,26 @@
     return page;
   }
 
+  /* Rows a page marked (Frost.rows): a panel matching a marked selector is in that selector's row within
+     its Home piece (the nearest [data-piece] or .module, else its parent), so a row is the set the user reads as one, across
+     however many lines it wraps to. */
+  var rowSels = [];
+  var rowScopes = typeof WeakMap === 'function' ? new WeakMap() : null, rowScopeN = 0;
+  function rowKeyOf(f) {
+    if (!rowSels.length || !rowScopes) return null;
+    for (var i = 0; i < rowSels.length; i++) {
+      var hit = false;
+      try { hit = f.matches(rowSels[i]); } catch (e) { hit = false; }
+      if (!hit) continue;
+      var scope = (typeof f.closest === 'function' && f.closest('[data-piece], .module')) || f.parentElement;
+      if (!scope) return null;
+      var id = rowScopes.get(scope);
+      if (id == null) { id = ++rowScopeN; rowScopes.set(scope, id); }
+      return rowSels[i] + '#' + id;
+    }
+    return null;
+  }
+
   function place() {
     pending = false;
     var geo = img.w ? healed(geometryNow()) : null;
@@ -627,6 +647,8 @@
     // a theme flip repaints every colour at once: its shades snap with it (no fade between two themes' colours)
     var themeNow = light ? 'light' : 'dark', themeFlipped = shadeTheme !== null && shadeTheme !== themeNow;
     shadeTheme = themeNow;
+    // pass 1: each panel's own answer (and, for a panel in a marked row, its samples)
+    var seen = [];
     for (var i = 0; i < panels.length; i++) {
       var f = panels[i];
       if (!f.offsetWidth && !f.offsetHeight) continue;
@@ -640,11 +662,31 @@
         if (f.style.getPropertyValue('--fy') !== fy) f.style.setProperty('--fy', fy);
       }
       var copy = copies[kind];
+      var rect = { x: r.left, y: r.top, w: f.offsetWidth, h: f.offsetHeight };
       // the theme's own check only: the dark film in dark, the lift in light, and with it the
       // separation layer (sep of sepRgb over the film; 0 = none). Check off: neither.
       var lift = !checkOn ? null
-        : copy && geo ? liftFromPixels(copy.lum, geo, { x: r.left, y: r.top, w: f.offsetWidth, h: f.offsetHeight }, dim, checkOn, light ? 'light' : 'dark')
+        : copy && geo ? liftFromPixels(copy.lum, geo, rect, dim, checkOn, themeNow)
         : light ? fallbackFilm(dim, checkOn) : null;
+      var key = rowKeyOf(f);
+      seen.push({ f: f, kind: kind, key: key, lift: lift,
+        samples: key != null && lift && copy && geo ? samplesFromPixels(copy.lum, geo, rect) : null });
+    }
+    // pass 2: a marked row of pills shares one pair (rowShare), worked out for the whole row at once
+    var rows = groupRows(seen);
+    for (var g = 0; g < rows.length; g++) {
+      var members = rows[g].map(function (n) { return seen[n]; });
+      var pair = rowShare(members, dim, themeNow);
+      if (!pair) continue;
+      for (var m = 0; m < members.length; m++) {
+        // a pill with no answer of its own (the check off, no copy yet in dark) stays as it is
+        if (members[m].lift) members[m].lift = { alpha: pair.alpha, sep: pair.sep, sepRgb: pair.sepRgb, row: true };
+      }
+    }
+    // pass 3: paint
+    for (var j = 0; j < seen.length; j++) {
+      f = seen[j].f;
+      lift = seen[j].lift;
       var a = lift ? lift.alpha : 0;
       var k = lift && lift.sep > 0 ? lift.sep : 0;
       if (a > 0) films++;
@@ -761,6 +803,15 @@
     if (typeof sel !== 'string' || !sel || selector.split(', ').indexOf(sel) >= 0) return;
     selector += ', ' + sel;
     watchPanels();
+    queue();
+  };
+  /** Mark the panels matching sel as one row each per Home piece: they share one film and one separation
+      layer (rowShare). Lines them up too (watch). */
+  pure.rows = function (sel) {
+    if (typeof sel !== 'string' || !sel) return;
+    pure.watch(sel);
+    if (rowSels.indexOf(sel) >= 0) return;
+    rowSels.push(sel);
     queue();
   };
   if (CHECK_MISSING) console.warn('[frost] ' + CHECK_MISSING);
