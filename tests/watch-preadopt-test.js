@@ -48,7 +48,12 @@ function fakeContents(id, extra) {
 
 function world(testOpts) {
   const logs = [], sent = [], handlers = {}, views = [], guests = {};
-  const win = { on() {}, isDestroyed: () => false, webContents: { tag: 'chrome' } };
+  const chrome = new EventEmitter();
+  chrome.tag = 'chrome';
+  const win = { on() {}, isDestroyed: () => false, webContents: chrome };
+  // the pending entries' expiry runs on these: nothing fires unless a test says so
+  const timers = { due: [], set(fn, ms) { const t = { fn, ms, live: true }; this.due.push(t); return t; }, clear(t) { if (t) t.live = false; },
+    fire() { const d = this.due.splice(0); d.forEach((t) => { if (t.live) t.fn(); }); } };
   let wcSeq = 500;
   class FakeView {
     constructor(o) { this.opts = o; this.webContents = (o && o.webContents) || fakeContents(++wcSeq); views.push(this); }
@@ -64,13 +69,16 @@ function world(testOpts) {
     isChromeSender: () => true,
     log: (l) => logs.push(l),
     drmArg: () => '--quartz-drm-sites=test',
+    timers,
     test: testOpts || {},
   });
   pm.registerIpc();
   const guest = (id) => { const g = fakeContents(id, { hostWebContents: win.webContents }); guests[id] = g; return g; };
   const ipc = (ch, p) => handlers[ch]({}, p || {});
-  return { pm, logs, sent, views, guest, ipc };
+  return { pm, logs, sent, views, guest, ipc, timers, chrome };
 }
+/** The guest's first main-frame navigation, as Electron 44 emits it (a details object first). */
+function nav(g, url) { g.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false }, url, false, true); }
 
 const hasApi = typeof PM.create === 'function' && (() => {
   const w = world();
@@ -92,6 +100,7 @@ function attach(w, id, svc, src, extra) {
   const r = w.pm.willAttach(m.webPreferences, m.params);
   const g = w.guest(id);
   w.pm.didAttach(g);
+  nav(g, src);
   return { r, g, m };
 }
 
@@ -157,6 +166,7 @@ if (hasApi) {
     w.pm.willAttach(m.webPreferences, m.params);
     const g = w.guest(46);
     w.pm.didAttach(g);
+    nav(g, 'https://www.disneyplus.com/');
     check(g.listenerCount('will-navigate') === 0, 'a misspelled marker key is ignored (not pre-adopted)');
     check(!('lumenplayr' in m.webPreferences) && w.logs.filter((l) => /lumenplayr/.test(l)).length === 1, 'a misspelled marker key is stripped and logged once', { wp: m.webPreferences, logs: w.logs });
   }
@@ -168,6 +178,7 @@ if (hasApi) {
     w.pm.willAttach(wp, params);
     const g = w.guest(47);
     w.pm.didAttach(g);
+    nav(g, 'https://www.disneyplus.com/');
     check(g.eventNames().length === 0 && g.openHandler === null && w.logs.length === 0 && JSON.stringify(wp) === '{"contextIsolation":true}',
       'an unmarked <webview> (a tab) is untouched: no guard, no log, its prefs as they were', { events: g.eventNames(), logs: w.logs, wp });
   }
@@ -179,9 +190,69 @@ if (hasApi) {
     for (const [svc, src] of srcs) { const m = marked(svc); m.params.src = src; w.pm.willAttach(m.webPreferences, m.params); }
     w.pm.willAttach({}, { src: 'https://example.com/' });
     const gs = [60, 61, 62, 63].map((id) => w.guest(id)), tab = w.guest(64);
-    gs.forEach((g) => w.pm.didAttach(g));
-    w.pm.didAttach(tab);
-    check(gs.every((g) => g.listenerCount('will-navigate') === 1) && tab.listenerCount('will-navigate') === 0, 'four tiles and a tab: each guest matched to its own attach', gs.map((g) => g.listenerCount('will-navigate')));
+    // attached and started out of order: each is matched by its own first address, not by order
+    [gs[2], tab, gs[0], gs[3], gs[1]].forEach((g) => w.pm.didAttach(g));
+    nav(gs[3], srcs[3][1]); nav(tab, 'https://example.com/'); nav(gs[1], srcs[1][1]); nav(gs[0], srcs[0][1]); nav(gs[2], srcs[2][1]);
+    check(gs.every((g) => g.listenerCount('will-navigate') === 1) && tab.listenerCount('will-navigate') === 0, 'four tiles and a tab out of order: each guest matched to its own attach', gs.map((g) => g.listenerCount('will-navigate')));
+    const svcs = gs.map((g) => { const r = w.ipc('watch-player:adopt', { wcId: g.id }); return r && r.again; });
+    check(svcs.every(Boolean), 'four tiles: each already guarded when the chrome asks at dom-ready', svcs);
+    check(w.logs.length === 0, 'four tiles and a tab: nothing to say', w.logs);
+  }
+
+  /* ---- 7. entries are one-shot, expire, and only a guest attached after them may claim them ---- */
+  {
+    const w = world();
+    const early = w.guest(80);
+    w.pm.didAttach(early);                       // a guest (a tab) attached BEFORE the player's will-attach
+    const m = marked('disney'); m.params.src = 'https://www.disneyplus.com/play/z';
+    w.pm.willAttach(m.webPreferences, m.params);
+    nav(early, 'https://www.disneyplus.com/play/z');
+    check(early.listenerCount('will-navigate') === 0, 'a guest attached before the marked attach never claims it, even at the same address');
+    const g = w.guest(81);
+    w.pm.didAttach(g);
+    nav(g, 'https://www.disneyplus.com/play/z');
+    check(g.listenerCount('will-navigate') === 1, 'the guest attached after it claims it');
+    const g2 = w.guest(82);
+    w.pm.didAttach(g2);
+    nav(g2, 'https://www.disneyplus.com/play/z');
+    check(g2.listenerCount('will-navigate') === 0, 'an entry is claimed once: a second guest at the same address is not guarded by it');
+    nav(g, 'https://www.disneyplus.com/other');
+    check(g.listenerCount('did-start-navigation') === 0, 'only the first main-frame navigation is looked at (the listener is gone)');
+    w.timers.fire();
+    check(w.logs.length === 0, 'a claimed entry never expires into a log line', w.logs);
+  }
+  {
+    const w = world();
+    const m = marked('hulu'); m.params.src = 'https://www.hulu.com/watch/q';
+    w.pm.willAttach(m.webPreferences, m.params);
+    check(w.timers.due.length === 1 && w.timers.due[0].ms === 10000, 'a marked attach waits 10 s for its guest', w.timers.due.map((t) => t.ms));
+    w.timers.fire();
+    const lines = w.logs.filter((l) => /not guarded at attach/.test(l) && /10 s/.test(l) && /www\.hulu\.com/.test(l));
+    check(lines.length === 1 && !/\/watch\/q/.test(lines[0]), 'unclaimed after 10 s: one log line, host only', w.logs);
+    const g = w.guest(83);
+    w.pm.didAttach(g);
+    nav(g, 'https://www.hulu.com/watch/q');
+    check(g.listenerCount('will-navigate') === 0, 'an expired entry matches nothing later');
+  }
+  {
+    const w = world();
+    const m = marked('prime'); m.params.src = 'https://www.primevideo.com/detail/1';
+    w.pm.willAttach(m.webPreferences, m.params);
+    const g = w.guest(84);
+    w.pm.didAttach(g);
+    nav(g, 'https://www.primevideo.com/detail/2');
+    check(g.listenerCount('will-navigate') === 0, 'a first address that is no marked player\'s: not guarded at attach');
+    check(w.logs.filter((l) => /matched no marked player/.test(l) && /www\.primevideo\.com/.test(l) && !/detail/.test(l)).length === 1, 'the mismatch is said in one log line, host only', w.logs);
+  }
+  {
+    const w = world();
+    const m = marked('espn'); m.params.src = 'https://www.espn.com/watch/x';
+    w.pm.willAttach(m.webPreferences, m.params);
+    w.chrome.emit('destroyed');
+    const g = w.guest(85);
+    w.pm.didAttach(g);
+    nav(g, 'https://www.espn.com/watch/x');
+    check(g.listenerCount('will-navigate') === 0 && w.timers.due.every((t) => !t.live), 'its window closed: the entry is dropped, its timer cleared');
   }
 
   /* ---- 6. the test host map: one env var, --test-profile only, listed services only ---- */
@@ -200,11 +271,11 @@ if (hasApi) {
   check(false, 'the pre-adopt rules (no willAttach/didAttach to ask)');
 }
 
-/* ---- 7. the wiring ---- */
+/* ---- 8. the wiring ---- */
 {
   const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
   const hook = (main.split("win.webContents.on('will-attach-webview'")[1] || '').split('\n  });\n')[0];
-  const at = hook.indexOf('watchPlayer.willAttach(webPreferences, params)'), del = hook.indexOf('delete params.webpreferences');
+  const at = hook.search(/watchPlayer\.willAttach\(webPreferences, params\b/), del = hook.indexOf('delete params.webpreferences');
   check(at >= 0 && del >= 0 && at < del, 'main.js: will-attach-webview hands the marker to watchPlayer.willAttach before the attribute is dropped');
   check(/win\.webContents\.on\('did-attach-webview',[^\n]*\n[\s\S]{0,400}?watchPlayer\.didAttach\(/.test(main), 'main.js: did-attach-webview hands the guest to watchPlayer.didAttach');
   check(/if \(t && env\.QUARTZ_PLAYER_PREADOPT_HOSTS\)/.test(main), 'main.js: the test host map is read only with --test-profile (QUARTZ_PLAYER_PREADOPT_HOSTS)');
