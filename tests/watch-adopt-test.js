@@ -5,9 +5,10 @@
 // popups become sheets) only exists for a guest once it is adopted. Asked at the first dom-ready,
 // the whole first load (its redirects, its scripts in <head>, an app link in a frame, a popup it
 // opens) ran before the guard: a cross-site redirect stayed in the player, a popup became a normal
-// tab, an app link got the generic "open in another app" question. The ask now goes as soon as the
-// <webview> is attached (did-attach), before the page has parsed; the first dom-ready stays as the
-// fallback when the id is not to be had at attach.
+// tab, an app link got the generic "open in another app" question. On Electron 44 the chrome can't ask
+// earlier (getWebContentsId throws before dom-ready), so main guards it at attach instead (fix B,
+// tests/watch-preadopt-test.js): the chrome only MARKS the player <webview> (webpreferences
+// "lumenplayer=<service>"); its own ask at the first dom-ready stays, as the fallback.
 //
 // The unit is watch-player.js's real attachView, run on its own with a fake <webview>.
 // One summary line: "watch-adopt-test: N passed, M failed".
@@ -77,20 +78,22 @@ function run(opts) {
 const tick = () => new Promise((r) => setImmediate(r));
 
 (async () => {
-  // 1. The guard is asked for at attach, before anything of the page has parsed.
+  // 1. The player <webview> is marked for main's guard at attach (fix B, main pre-adopts it), and the chrome's
+  //    own adopt at the first dom-ready stays, as the fallback (main answers "again" when it already guards it).
   {
     const r = run({});
-    check(r.view.has('did-attach'), 'attachView listens for did-attach (the guest exists, its page has not parsed yet)');
+    check(/^lumenplayer=disney(:[A-Za-z0-9]+)?$/.test(String(r.view.attrs.webpreferences || '')),
+      'attachView marks the player for main\'s guard at attach (webpreferences "lumenplayer=disney")', r.view.attrs);
     r.view.attached = true;
     r.view.fire('did-attach');
     await tick();
-    check(r.asks.length === 1 && r.asks[0].id === 42 && r.asks[0].svc === 'disney' && r.asks[0].origin === 'https://www.disneyplus.com',
-      'did-attach: the player is adopted (wcId 42, service disney, origin https://www.disneyplus.com) before its first dom-ready', r.asks);
-    check(r.s.wcId === 42, 'did-attach: the slot knows its guest id', r.s.wcId);
+    check(r.asks.length === 0, 'did-attach: the chrome asks nothing itself (main guards a marked guest at attach)', r.asks);
     r.view.ready = true;
     r.view.fire('dom-ready');
     await tick();
-    check(r.asks.length === 1, 'the first dom-ready after an adopted attach asks no second time', r.asks.length);
+    check(r.asks.length === 1 && r.asks[0].id === 42 && r.asks[0].svc === 'disney' && r.asks[0].origin === 'https://www.disneyplus.com',
+      'the first dom-ready asks once (wcId 42, service disney, origin https://www.disneyplus.com)', r.asks);
+    check(r.s.wcId === 42, 'the first dom-ready: the slot knows its guest id', r.s.wcId);
     r.view.fire('dom-ready');
     await tick();
     check(r.asks.length === 1, 'a later document\'s dom-ready asks no second time', r.asks.length);
@@ -123,18 +126,22 @@ const tick = () => new Promise((r) => setImmediate(r));
     await tick();
     check(r.asks.length === 1, 'fallback: a later dom-ready asks no second time', r.asks.length);
   }
-  // 4. A refused or failed adopt at attach says so in the layer (no silent failure).
+  // 4. A refused or failed adopt says so in the layer (no silent failure).
   {
     const r = run({ adoptAnswer: { ok: false, reason: 'not a player guest of this window' } });
     r.view.attached = true;
     r.view.fire('did-attach');
+    r.view.ready = true;
+    r.view.fire('dom-ready');
     await tick(); await tick();
-    check(r.notes.length === 1 && /could not be guarded: not a player guest of this window/.test(r.notes[0]), 'a refused adopt at attach is said in the layer, with main\'s reason', r.notes);
+    check(r.notes.length === 1 && /could not be guarded: not a player guest of this window/.test(r.notes[0]), 'a refused adopt is said in the layer, with main\'s reason', r.notes);
     const r2 = run({ adoptAnswer: new Error('no handler') });
     r2.view.attached = true;
     r2.view.fire('did-attach');
+    r2.view.ready = true;
+    r2.view.fire('dom-ready');
     await tick(); await tick();
-    check(r2.notes.length === 1 && /could not be guarded: no handler/.test(r2.notes[0]), 'a failed adopt at attach is said in the layer, with the error', r2.notes);
+    check(r2.notes.length === 1 && /could not be guarded: no handler/.test(r2.notes[0]), 'a failed adopt is said in the layer, with the error', r2.notes);
   }
   // 5. A view the slot has already replaced is not adopted.
   {
