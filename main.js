@@ -557,6 +557,32 @@ const watchLeaks = (() => {
     return null;
   }
 })();
+// TEST ONLY (QUARTZ_TEST_WINDOW_TRACE under --test-profile): one JSON line per window and webContents made,
+// and per window shown or moved, with its native handle, so an e2e whose window watcher saw a test window
+// on the visible desktop can say which window it was and what it showed. A live Quartz names no file.
+if (process.argv.includes('--test-profile') && process.env.QUARTZ_TEST_WINDOW_TRACE) {
+  const traceFile = String(process.env.QUARTZ_TEST_WINDOW_TRACE);
+  const put = (o) => { try { fs.appendFileSync(traceFile, JSON.stringify(Object.assign({ at: Date.now() }, o)) + '\n'); } catch { /* a trace only */ } };
+  const hwndOf = (bw) => { try { const b = bw.getNativeWindowHandle(); return b.length >= 8 ? b.readBigUInt64LE(0).toString() : String(b.readUInt32LE(0)); } catch { return ''; } };
+  const urlOf = (bw) => { try { return bw.webContents.getURL().slice(0, 300); } catch { return ''; } };
+  const about = (bw, kind) => {
+    let bounds = null, title = '', visible = null, wcId = null, parent = '';
+    try { bounds = bw.getBounds(); title = bw.getTitle().slice(0, 120); visible = bw.isVisible(); wcId = bw.webContents.id; } catch { /* gone */ }
+    try { const p = bw.getParentWindow(); parent = p ? hwndOf(p) : ''; } catch { parent = ''; }
+    put({ kind, hwnd: hwndOf(bw), bounds, title, visible, wcId, url: urlOf(bw), parent });
+  };
+  app.on('browser-window-created', (_e, bw) => {
+    about(bw, 'window-created');
+    for (const ev of ['show', 'move', 'resize', 'ready-to-show']) bw.on(ev, () => about(bw, 'window-' + ev));
+    try { bw.webContents.once('did-finish-load', () => about(bw, 'window-loaded')); } catch { /* gone */ }
+  });
+  app.on('web-contents-created', (_e, c) => {
+    let type = '';
+    try { type = c.getType(); } catch { type = ''; }
+    put({ kind: 'contents-created', wcId: c.id, type });
+    c.once('did-start-navigation', (a, b) => put({ kind: 'contents-first-nav', wcId: c.id, type, url: String(a && typeof a === 'object' ? a.url : b || '').slice(0, 300) }));
+  });
+}
 const watchPlayer = (() => {
   const t = process.argv.includes('--test-profile');
   const env = process.env;

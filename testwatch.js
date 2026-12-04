@@ -32,9 +32,15 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
 }
 "@
+# The first time a window touches the desktop, one ONINFO line says what it is (class, title, owner window),
+# so a failing run names the window, not only its rectangle.
+$told = @{}
 [W]::SetProcessDPIAware() | Out-Null
 $vx = [W]::GetSystemMetrics(76); $vy = [W]::GetSystemMetrics(77); $vw = [W]::GetSystemMetrics(78); $vh = [W]::GetSystemMetrics(79)
 "READY desktop $vx,$vy $($vw)x$vh"
@@ -52,7 +58,13 @@ while ($true) {
         $script:seen++
         if ($script:seen -eq 1) { $out.Add("FIRST $h $($r.L),$($r.T),$($r.R),$($r.B)") }
         if ($r.R -gt $vx -and $r.L -lt ($vx + $vw) -and $r.B -gt $vy -and $r.T -lt ($vy + $vh) -and ($r.R - $r.L) -gt 0 -and ($r.B - $r.T) -gt 0) {
-          $out.Add("ONSCREEN $h $($r.L),$($r.T),$($r.R),$($r.B)") } }
+          $out.Add("ONSCREEN $h $($r.L),$($r.T),$($r.R),$($r.B)")
+          if (-not $script:told.ContainsKey("$h")) {
+            $script:told["$h"] = 1
+            $cs = New-Object System.Text.StringBuilder 256; [W]::GetClassName($h, $cs, 256) | Out-Null
+            $ts = New-Object System.Text.StringBuilder 256; [W]::GetWindowText($h, $ts, 256) | Out-Null
+            $ow = [W]::GetWindow($h, 4)
+            $out.Add("ONINFO $h owner=$ow class=$($cs.ToString()) title=$($ts.ToString())") } } }
       return $true }
     [W]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
     foreach ($l in $out) { $l }
@@ -80,6 +92,7 @@ function startWatcher(log) {
   const w = {
     first: null,
     onScreen: [],
+    info: [],
     watch(pid) { fs.writeFileSync(pidFile, String(pid)); },
     stop() {
       try { proc.kill(); } catch (e) { /* gone */ }
@@ -102,6 +115,9 @@ function startWatcher(log) {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
         if (/^READY/.test(line)) { clearTimeout(t); say('watcher ' + line); resolve(w); }
         else if (/^ONSCREEN/.test(line)) { w.onScreen.push(line); say(line); }
+        // the window's class, title and owner the first time it touched the desktop; "at" is this process's clock
+        // (epoch ms, 25 ms poll), the same clock as main's QUARTZ_TEST_WINDOW_TRACE lines. Not a check.
+        else if (/^ONINFO/.test(line)) { w.info.push(line + ' at=' + Date.now()); say(line + ' at=' + Date.now()); }
         else if (/^FIRST/.test(line)) { w.first = line; say('watcher saw the test window: ' + line); }
       }
     });

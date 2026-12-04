@@ -36,6 +36,11 @@ const SHOTS = opt('shots', path.join(os.tmpdir(), 'quartz-leak-shots'));
 const TAG = 'quartz-leak-e2e-' + process.pid;
 const EDGE_STUB = path.join(os.tmpdir(), TAG + '-edge.txt');
 const ADOPT_TRACE = path.join(os.tmpdir(), TAG + '-adopt.jsonl');
+// main's windows and webContents, one JSON line each (QUARTZ_TEST_WINDOW_TRACE): which window a watcher ONSCREEN was
+const WINDOW_TRACE = path.join(os.tmpdir(), TAG + '-windows.jsonl');
+// The run's evidence (quartz.log, both traces) is copied here before the profile is deleted: --evidence <dir>,
+// else suite-out/watch-leak-e2e on CI (a cloud run brings suite-out back), else nowhere.
+const EVIDENCE = opt('evidence', process.env.CI ? path.join(__dirname, 'suite-out', 'watch-leak-e2e') : '');
 const VID = 'abcdefghijk';
 const FAIL_VID = 'failfailfai';
 
@@ -147,6 +152,7 @@ run('watch-leak-e2e', async ({ check, launch, say, profileDir }) => {
     QUARTZ_TEST_NO_WINDOW_FULLSCREEN: '1',
     QUARTZ_TEST_VMP: 'signed',
     QUARTZ_TEST_ADOPT_TRACE: ADOPT_TRACE,   // section 5's diagnostics: main's adopt asks, one JSON line each
+    QUARTZ_TEST_WINDOW_TRACE: WINDOW_TRACE,   // which window the watcher saw, if one touches the desktop
   };
   const LOG = path.join(profileDir, 'quartz.log');
   const logText = () => { try { return fs.readFileSync(LOG, 'utf8'); } catch (e) { return ''; } };
@@ -393,9 +399,15 @@ run('watch-leak-e2e', async ({ check, launch, say, profileDir }) => {
     const firstDiag = async (pth) => {
       const d = await chrome.ev('window.__firstDiag').catch(() => null) || {};
       const id = d.idAtAttach !== null && d.idAtAttach !== undefined ? d.idAtAttach : d.idAtReady;
-      let trace = [];
-      try { trace = fs.readFileSync(ADOPT_TRACE, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((x) => x.wcId === id); } catch (e) { trace = []; }
       const rel = (t) => (typeof t === 'number' && typeof d.t0 === 'number' ? t - d.t0 : null);
+      let trace = [];
+      let all = [];
+      try { all = fs.readFileSync(ADOPT_TRACE, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (e) { all = []; }
+      // the chrome's adopt asks have no kind; main's attach steps (will-attach, did-attach, first-nav) have one
+      trace = all.filter((x) => !x.kind && x.wcId === id);
+      const red = (s) => String(s || '').split(FY).join('<front>').split(O).join('<other>');
+      const attach = all.filter((x) => x.kind && (x.wcId === id || (x.kind === 'will-attach' && String(x.src).indexOf('/__first/' + pth) >= 0)))
+        .map((x) => JSON.parse(red(JSON.stringify(Object.assign({}, x, { ms: rel(x.at), at: undefined })))));
       const f = firstTimes['/__first/' + pth] || {};
       const out = {
         page: pth, wcId: id,
@@ -405,8 +417,11 @@ run('watch-leak-e2e', async ({ check, launch, say, profileDir }) => {
         mainAdopt: trace.map((x) => ({ ms: rel(x.at), ok: x.ok, again: x.again, reason: x.reason, url: String(x.url || '').replace(FY, '<front>').replace(O, '<other>'), loading: x.loading })),
         fixtureReqMs: rel(f.req), fixtureResMs: rel(f.res), awayReqMs: pth === 'away' ? rel((firstTimes['/first-away'] || {}).req) : undefined,
         note: await chrome.ev(`${ST}.note`).catch(() => '?'),
+        // main's attach steps for this page: did the marker reach will-attach, and what did the first navigation meet
+        attach,
       };
       say('first-load diag ' + JSON.stringify(out));
+      if (!attach.some((x) => x.kind === 'will-attach' && x.marker)) say('first-load ' + pth + ': NO will-attach line with the marker for this page (' + attach.length + ' attach line(s) in all)');
       return out;
     };
     const lk0 = await leaks();
@@ -437,7 +452,22 @@ run('watch-leak-e2e', async ({ check, launch, say, profileDir }) => {
   } finally {
     srv.close();
     await mock.close();
+    // Which window a watcher ONSCREEN line was: main's window lines, matched by hwnd to the watcher's ONINFO lines.
+    let wins = [];
+    try { wins = fs.readFileSync(WINDOW_TRACE, 'utf8').split('\n').filter(Boolean); } catch (e) { wins = []; }
+    say('window trace: ' + wins.length + ' line(s); windows: ' + wins.filter((l) => /"kind":"window-created"/.test(l)).length);
+    for (const l of wins.filter((x) => /"kind":"window-(created|show|ready-to-show|loaded)"/.test(x)).slice(0, 60)) say('window ' + l);
+    if (EVIDENCE) {
+      try {
+        fs.mkdirSync(EVIDENCE, { recursive: true });
+        for (const [from, to] of [[LOG, 'quartz.log'], [ADOPT_TRACE, 'adopt-trace.jsonl'], [WINDOW_TRACE, 'window-trace.jsonl']]) {
+          try { fs.copyFileSync(from, path.join(EVIDENCE, to)); } catch (e) { say('evidence: ' + to + ' not copied (' + String((e && e.code) || 'error') + ')'); }
+        }
+        say('evidence copied to ' + path.relative(__dirname, EVIDENCE));
+      } catch (e) { say('evidence: not copied (' + String((e && e.code) || 'error') + ')'); }
+    }
     try { fs.unlinkSync(EDGE_STUB); } catch (e) { /* none */ }
     try { fs.unlinkSync(ADOPT_TRACE); } catch (e) { /* none */ }
+    try { fs.unlinkSync(WINDOW_TRACE); } catch (e) { /* none */ }
   }
 });

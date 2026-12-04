@@ -399,7 +399,26 @@ function create(deps) {
    * service whose address the <webview> starts at, keep a one-shot entry for that guest. -> { ok, service } | { ok:
    * false, reason } | null (no marker: a tab or anything else, untouched).
    */
+  // TEST ONLY (test.adoptTrace, QUARTZ_TEST_ADOPT_TRACE under --test-profile): one JSON line per attach step, so
+  // the e2e can say whether the marker reached will-attach-webview and what the first navigation was matched
+  // against. Off in a live Quartz (no file named); it never changes an answer.
+  function traceAttach(o) {
+    if (!test.adoptTrace) return;
+    try { fs.appendFileSync(test.adoptTrace, JSON.stringify(Object.assign({ at: Date.now() }, o)) + '\n'); } catch { /* a trace only */ }
+  }
   function willAttach(webPreferences, params, embedder) {
+    if (!test.adoptTrace) return willAttachStep(webPreferences, params, embedder);
+    const pr0 = params && typeof params === 'object' ? params : {};
+    const before = {
+      prWebpreferences: typeof pr0.webpreferences === 'string' ? pr0.webpreferences.slice(0, 200) : null,
+      wpKeys: webPreferences && typeof webPreferences === 'object' ? Object.keys(webPreferences) : null,
+      src: String(pr0.src || '').slice(0, 300),
+    };
+    const r = willAttachStep(webPreferences, params, embedder);
+    traceAttach(Object.assign({ kind: 'will-attach', seq: attachSeq }, before, { marker: r !== null, result: r, pending: pending.map((x) => x.url) }));
+    return r;
+  }
+  function willAttachStep(webPreferences, params, embedder) {
     const wp = webPreferences && typeof webPreferences === 'object' ? webPreferences : {};
     const pr = params && typeof params === 'object' ? params : {};
     attachSeq++;
@@ -470,6 +489,11 @@ function create(deps) {
       const u = normUrl(url);
       const mine = pending.filter((x) => x.seq <= seen && (!x.embedder || !host || x.embedder === host));
       const hit = mine.find((x) => x.url === u);
+      if (test.adoptTrace) {
+        let id = null;
+        try { id = contents.id; } catch { id = null; }
+        traceAttach({ kind: 'first-nav', wcId: id, url: u, mine: mine.map((x) => x.url), pending: pending.map((x) => x.url), hit: !!hit });
+      }
       if (hit) {
         dropPending(hit);
         const r = adopt(contents.id, { service: hit.service, origin: hit.origin });
@@ -479,6 +503,11 @@ function create(deps) {
       if (mine.length) log(Hosts.HUB_NAME + ' player: a new guest\'s first address matched no marked player waiting for it, not guarded at attach: ' + hostOf(url));
     };
     contents.on('did-start-navigation', first);
+    if (test.adoptTrace) {
+      let id = null, url = '', loading = null;
+      try { id = contents.id; url = contents.getURL(); loading = contents.isLoading(); } catch { /* gone */ }
+      traceAttach({ kind: 'did-attach', wcId: id, seq: seen, url, loading, pending: pending.map((x) => x.url) });
+    }
   }
 
   /* --- sign-in sheets ------------------------------------------------------------------ */
