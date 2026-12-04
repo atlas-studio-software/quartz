@@ -27,6 +27,7 @@ const { Cdp, sleep, serve, html } = require('./tests/e2e-kit');
 const { OFFSCREEN_ARGS, MIN_FREE_GB, freeRamGb } = require('./testwatch');
 const cdpMain = require('./cdp-main');
 const endpoint = require('./tools/cdp-endpoint');
+const { portClosedAfterQuit } = require('./tests/port-closed');
 
 const APP = __dirname;
 const ELECTRON = path.join(APP, 'node_modules', 'electron', 'dist', 'electron.exe');
@@ -170,7 +171,8 @@ async function main() {
   check(after && after.pid === a.child.pid && after.ok && after.port === PORT, 'A2: cdp.json still belongs to the first copy', JSON.stringify(after));
   srv.close();
   await stop(a, chrome);
-  check(listenAddrs(PORT).length === 0, 'A: port closed after quit', listenAddrs(PORT).join('; '));
+  const aQuit = await portClosedAfterQuit(() => listenAddrs(PORT));
+  check(aQuit.closed, 'A: port closed after quit', aQuit.detail);
 
   /* ---- B: the default port is busy ---- */
   const holder = net.createServer();

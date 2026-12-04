@@ -233,6 +233,9 @@ const TESTS = [
   { name: 'clockink', file: 'tests/clockink-test.js' },
   // ...and wired: the page, the tokens and CSS, newtab.js's events, frost.js's samples, the cap's log line.
   { name: 'clockink-wire', file: 'tests/clockink-wire-test.js' },
+  // cdp-e2e's "port closed after quit" (tests/port-closed.js): waits up to 2 s for the quit to close the
+  // port, judges one read, and its FAIL line prints the addresses it judged on.
+  { name: 'port-closed', file: 'tests/port-closed-test.js' },
   // The Home's pill rows (frost.js rowShare/groupRows): one film and one separation layer per row of Saved
   // tiles or chips, the layer lowered in .02 steps until every pill keeps its text limit; wired in place().
   { name: 'pillrow', file: 'tests/pillrow-test.js' },
