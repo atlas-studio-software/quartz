@@ -274,6 +274,8 @@ const TESTS = [
   { name: 'watch-adopt', file: 'tests/watch-adopt-test.js' },
   // Lumen's player guarded from its first request: main pre-adopts a marked player <webview> at attach (fix B).
   { name: 'watch-preadopt', file: 'tests/watch-preadopt-test.js' },
+  // ...and the chrome learns that player's guest id from main at attach, so its page sheets open before dom-ready.
+  { name: 'watch-attached', file: 'tests/watch-attached-test.js' },
   // Multiview runs a tile's page scripts only after that page's dom-ready, not once its guest id is known.
   { name: 'watch-multi-ready', file: 'tests/watch-multi-ready-test.js' },
   // Lumen's own play bar (watch-playerbar.js, watch-playerbar-page.js, watch/playerbar/*): the time format, the seek

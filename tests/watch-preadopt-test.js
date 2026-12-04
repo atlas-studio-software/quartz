@@ -357,6 +357,69 @@ if (hasApi) {
     const { g: g3 } = attach(w2, 72, 'disney', 'http://127.0.0.1:8123/play/x');
     check(g3.listenerCount('will-navigate') === 0, 'no test map: a loopback address is never a service');
   }
+
+  /* ---- 9. after the claim: the chrome is told, a failed first load is no verdict, the chrome's adopt wins ---- */
+  {
+    const w = world();
+    const m = marked('youtube'); m.params.src = 'https://www.youtube.com/watch?v=k';
+    w.pm.willAttach(m.webPreferences, m.params);
+    w.pm.didAttach(w.guest(90));
+    const told = w.sent.filter((x) => x[0] === 'watch-player:attached');
+    check(told.length === 1 && told[0][1].wcId === 90 && told[0][1].url === 'https://www.youtube.com/watch?v=k',
+      'a claim tells the chrome the guest id and its marked address (watch-player:attached)', told);
+    const w2 = world();
+    const a = marked('youtube'); a.params.src = 'https://www.youtube.com/watch?v=a'; w2.pm.willAttach(a.webPreferences, a.params);
+    const b = marked('hulu'); b.params.src = 'https://www.hulu.com/watch/b'; w2.pm.willAttach(b.webPreferences, b.params);
+    w2.pm.didAttach(w2.guest(91)); w2.pm.didAttach(w2.guest(92));
+    w2.pm.willAttach({}, { src: 'https://example.com/' }); w2.pm.didAttach(w2.guest(93));
+    check(w2.sent.filter((x) => x[0] === 'watch-player:attached').length === 0, 'no claim (out of order, a tab): the chrome is told nothing', w2.sent.map((x) => x[0]));
+  }
+  {
+    // the marked address fails to load and the fallback (the embed) is the first page to commit: no verdict
+    const w = world();
+    const m = marked('youtube'); m.params.src = 'https://www.youtube.com/watch?v=failfailfai';
+    w.pm.willAttach(m.webPreferences, m.params);
+    const g = w.guest(94);
+    w.pm.didAttach(g);
+    g.emit('did-fail-load', {}, -324, 'ERR_EMPTY_RESPONSE', 'https://www.youtube.com/watch?v=failfailfai', true);
+    commit(g, 'https://www.youtube.com/embed/failfailfai?autoplay=1');
+    check(w.logs.length === 0 && w.ipc('watch-player:alive', { wcId: 94 }).service === 'youtube',
+      'a failed first load ends the check with no verdict: the fallback page is no mismatch, the hold stays', w.logs);
+    check(g.listenerCount('did-navigate') === 0 && g.listenerCount('did-redirect-navigation') === 0, 'the failed load takes the check\'s listeners with it');
+    const w3 = world();
+    const m3 = marked('youtube'); m3.params.src = 'https://www.youtube.com/watch?v=s';
+    w3.pm.willAttach(m3.webPreferences, m3.params);
+    const g3 = w3.guest(97);
+    w3.pm.didAttach(g3);
+    g3.emit('did-fail-load', {}, -324, 'ERR_EMPTY_RESPONSE', 'https://ads.example/frame', false);
+    commit(g3, 'https://www.youtube.com/watch?v=other');
+    check(w3.logs.filter((l) => /not the marked address/.test(l)).length === 1, 'a sub-frame failing is not the first load failing: the page is still checked', w3.logs);
+  }
+  {
+    // the chrome has asked (its own adopt at dom-ready): a first-page mismatch after that never drops its service
+    const w = world();
+    const m = marked('youtube'); m.params.src = 'https://www.youtube.com/watch?v=c';
+    w.pm.willAttach(m.webPreferences, m.params);
+    const g = w.guest(95);
+    w.pm.didAttach(g);
+    w.ipc('watch-player:adopt', { wcId: 95, service: 'youtube', origin: 'https://www.youtube.com' });
+    commit(g, 'https://www.youtube.com/watch?v=other');
+    check(w.ipc('watch-player:alive', { wcId: 95 }).service === 'youtube' && w.logs.filter((l) => /not the marked address/.test(l)).length === 0,
+      'after the chrome\'s own adopt its service wins: no drop, no mismatch line', w.logs);
+  }
+  {
+    // the chrome found no single loading slot for the id it was told: main says so in one line, host only
+    const w = world();
+    const m = marked('disney'); m.params.src = 'https://www.disneyplus.com/play/m';
+    w.pm.willAttach(m.webPreferences, m.params);
+    w.pm.didAttach(w.guest(96));
+    let r = null;
+    try { r = w.ipc('watch-player:attached-miss', { wcId: 96, matches: 2 }); } catch (e) { r = { err: String((e && e.message) || e) }; }
+    check(w.logs.filter((l) => /2 loading slots/.test(l) && /www\.disneyplus\.com/.test(l) && !/play\/m/.test(l)).length === 1,
+      'the chrome\'s "no single slot" is one log line, host only', { r, logs: w.logs });
+    const other = w.ipcFrom('watch-player:attached-miss', { wcId: 96, matches: 0 });
+    check(!other.r && /not the chrome/.test(other.err || ''), 'only the chrome may report it', other);
+  }
 } else {
   check(false, 'the pre-adopt rules (no willAttach/didAttach to ask)');
 }

@@ -449,6 +449,10 @@ run('watch-leak-e2e', async ({ check, launch, say, profileDir }) => {
       'first load: a redirect to another site while the page is still parsing opens as a page sheet; the player stays on the service', { sheet: sh5, target: !!away5, slot: slot5, tabs: [tabs5, await tabsN()], diag: diagAway });
     await closeSheet();
     await chrome.ev('WatchPlayer.close("e2e"), 1');
+    // A failed first load (section 3's watch page that sends nothing back, then its embed) is no verdict on the
+    // pairing: no player's hold may be dropped as a mismatch during the whole run.
+    const dropped = logText().split('\n').filter((l) => /not the marked address/.test(l));
+    check(dropped.length === 0, 'no player\'s hold was dropped as a first-page mismatch during the run (a failed first load is no verdict)', dropped);
   } finally {
     srv.close();
     await mock.close();

@@ -46,7 +46,7 @@ function fakeView(opts) {
     setAttribute(k, val) { this.attrs[k] = val; },
     addEventListener(n, f) { (ls[n] = ls[n] || []).push(f); },
     getWebContentsId() {
-      if (!this.attached || opts.noIdAtAttach && !this.ready) throw new Error('The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.');
+      if (!this.attached || opts.noIdAtAttach && !this.ready || opts.noIdEver) throw new Error('The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.');
       return opts.id;
     },
     focus() { this.focused++; },
@@ -153,6 +153,41 @@ const tick = () => new Promise((r) => setImmediate(r));
     r.view.fire('dom-ready');
     await tick();
     check(r.asks.length === 0, 'a replaced view (s.view is another) is never adopted', r.asks);
+  }
+  // 6. Main told the chrome the guest id at attach (watch-player:attached sets s.wcId before dom-ready): the chrome's
+  //    own ask at the first dom-ready still comes, once; an id that can't be read there keeps main's; a different one wins.
+  {
+    const r = run({});
+    check(r.s.attachUrl === r.s.url, 'attachView keeps the address it gave the <webview> (s.attachUrl), for main\'s id at attach', { attachUrl: r.s.attachUrl, url: r.s.url });
+    r.view.attached = true;
+    r.view.fire('did-attach');
+    r.s.wcId = 42;                                  // what onAttached sets
+    r.view.ready = true;
+    r.view.fire('dom-ready');
+    await tick();
+    check(r.asks.length === 1 && r.asks[0].id === 42, 'an id from main at attach: the first dom-ready still asks once', r.asks);
+    r.view.fire('dom-ready');
+    await tick();
+    check(r.asks.length === 1, 'an id from main at attach: a later dom-ready asks no second time', r.asks.length);
+  }
+  {
+    const r = run({ noIdEver: true, open: true });
+    r.view.attached = true;
+    r.s.wcId = 42;
+    r.view.ready = true;
+    r.view.fire('dom-ready');
+    await tick();
+    check(r.s.wcId === 42 && r.asks.length === 1 && r.asks[0].id === 42, 'an id that can\'t be read at dom-ready keeps main\'s id, and asks with it', { wcId: r.s.wcId, asks: r.asks });
+    check(r.view.focused === 1, 'the first dom-ready still focuses the player in an open layer', r.view.focused);
+  }
+  {
+    const r = run({ id: 42 });
+    r.view.attached = true;
+    r.s.wcId = 41;
+    r.view.ready = true;
+    r.view.fire('dom-ready');
+    await tick();
+    check(r.s.wcId === 42 && r.asks.length === 1 && r.asks[0].id === 42, 'the id read at dom-ready wins over a different one from main', { wcId: r.s.wcId, asks: r.asks });
   }
   console.log('watch-adopt-test: ' + pass + ' passed, ' + fail + ' failed');
   process.exitCode = fail ? 1 : 0;
