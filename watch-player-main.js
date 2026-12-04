@@ -42,6 +42,15 @@ const path = require('path');
 const Hosts = require('./watch-player-hosts');
 
 const PREFS_FILE = 'watch-player.json';
+/* Pre-adopt (fix B): a player <webview> is guarded from its first request. The chrome marks it with
+   webpreferences="lumenplayer=<service>"; main reads and strips the marker in will-attach-webview (willAttach)
+   and guards the guest when its first main-frame navigation starts (didAttach), before the request goes out.
+   Only these playback services, written out here on purpose (never TMDB or any guide, which keep their
+   dom-ready adopt), and only when the <webview>'s first address is that service's. The guard is exactly
+   adopt()'s: pre-adopt grants nothing a dom-ready adopt would not. */
+const PREADOPT_SERVICES = Object.freeze(['youtube', 'disney', 'hulu', 'prime', 'espn']);
+const MARKER_KEY = 'lumenplayer';
+const PREADOPT_WAIT_MS = 10000;   // a marked attach waits this long for its guest, then says so and is dropped
 const FLOOR_GB = 1.5;          // multiview: under this much free RAM a 3rd or 4th tile is refused
 const MAX_TILES = 4;
 // In a tile's page (its focused frame): is the focus somewhere he types (a sign-in, a PIN, a search box)?
@@ -66,6 +75,17 @@ function create(deps) {
   // The DRM page watcher's site list (drm-main.js preloadArg): every sheet gets it at creation, as a tab does.
   const drmArgs = () => { try { const a = typeof d.drmArg === 'function' ? d.drmArg() : ''; return a ? [String(a)] : []; } catch { return []; } };
   const testAuth = Array.isArray(test.authHosts) ? test.authHosts.map(String) : [];
+  const timers = d.timers && typeof d.timers.set === 'function' && typeof d.timers.clear === 'function' ? d.timers
+    : { set: (fn, ms) => { const t = setTimeout(fn, ms); if (t && typeof t.unref === 'function') t.unref(); return t; }, clear: (t) => clearTimeout(t) };
+  // TESTS ONLY (test.preadoptHosts, QUARTZ_PLAYER_PREADOPT_HOSTS under --test-profile): "127.0.0.1:<port>=<service>"
+  // or "localhost:<port>=<service>" lets a local fixture stand for one of the listed playback services at attach.
+  const testPreadopt = new Map();
+  for (const e of Array.isArray(test.preadoptHosts) ? test.preadoptHosts : []) {
+    const m = /^((?:127\.0\.0\.1|localhost):\d{1,5})=([a-z]+)$/.exec(String(e).trim());
+    if (!m) { log(Hosts.HUB_NAME + ' player: test map entry ignored (not 127.0.0.1 or localhost:<port>=<service>): ' + String(e).slice(0, 60)); continue; }
+    if (PREADOPT_SERVICES.indexOf(m[2]) === -1) { log(Hosts.HUB_NAME + ' player: test map entry ignored (' + m[2] + ' is not a playback service): ' + m[1]); continue; }
+    testPreadopt.set(m[1], m[2]);
+  }
   const realFreeGb = typeof d.freeGb === 'function' ? d.freeGb : () => os.freemem() / (1024 ** 3);
   // TESTS ONLY (test.freeFile, QUARTZ_PLAYER_FREE_FILE): a file holding a number of GB stands in for
   // the free RAM while it exists, so the multiview RAM guard can be tried without starving the box.
@@ -353,6 +373,114 @@ function create(deps) {
     return { ok: true };
   }
 
+  /* --- pre-adopt: guarded from the first request (PREADOPT_SERVICES) ------------------------ */
+
+  const pending = [];            // { service, url, origin, host, seq, embedder, timer }: marked attaches waiting for their guest
+  let attachSeq = 0;             // counts every will-attach, so a guest can only claim an attach that came before its own
+  const embeddersWatched = typeof WeakSet === 'function' ? new WeakSet() : null;
+
+  function normUrl(url) { try { return new URL(String(url || '')).href; } catch { return ''; } }
+  function serviceOfSrc(url) {
+    let u = null;
+    try { u = new URL(String(url || '')); } catch { u = null; }
+    if (!u || !/^https?:$/.test(u.protocol)) return '';
+    if (testPreadopt.has(u.host)) return testPreadopt.get(u.host);
+    return Hosts.serviceFor(u.href) || '';
+  }
+  function dropPending(e) {
+    const i = pending.indexOf(e);
+    if (i >= 0) pending.splice(i, 1);
+    try { timers.clear(e.timer); } catch { /* gone */ }
+  }
+
+  /**
+   * main.js will-attach-webview, before the guest exists: read and strip the marker (the attribute string and the
+   * parsed key; any other lumen* key is a misspelling: stripped and said once), and when it names a listed playback
+   * service whose address the <webview> starts at, keep a one-shot entry for that guest. -> { ok, service } | { ok:
+   * false, reason } | null (no marker: a tab or anything else, untouched).
+   */
+  function willAttach(webPreferences, params, embedder) {
+    const wp = webPreferences && typeof webPreferences === 'object' ? webPreferences : {};
+    const pr = params && typeof params === 'object' ? params : {};
+    attachSeq++;
+    let raw = null;
+    const odd = [];
+    if (typeof pr.webpreferences === 'string' && /lumen/i.test(pr.webpreferences)) {
+      const keep = [];
+      for (const part of pr.webpreferences.split(',')) {
+        const k = String(part.split('=')[0] || '').trim();
+        if (k === MARKER_KEY) { raw = part.slice(part.indexOf('=') + 1).trim(); continue; }
+        if (/^lumen/i.test(k)) { if (odd.indexOf(k) === -1) odd.push(k); continue; }
+        keep.push(part);
+      }
+      pr.webpreferences = keep.join(',');
+    }
+    for (const k of Object.keys(wp)) {
+      if (k === MARKER_KEY) { if (raw === null) raw = String(wp[k]); delete wp[k]; }
+      else if (/^lumen/i.test(k)) { if (odd.indexOf(k) === -1) odd.push(k); delete wp[k]; }
+    }
+    if (odd.length) log(Hosts.HUB_NAME + ' player: an unknown player marker was ignored: ' + odd.join(', ').slice(0, 80));
+    if (raw === null) return null;
+    const svc = String(raw.split(':')[0] || '').trim().toLowerCase();
+    const src = String(pr.src || '');
+    const host = hostOf(src);
+    const no = (reason) => { log(Hosts.HUB_NAME + ' player: not guarded at attach (' + reason + '): ' + host); return { ok: false, reason }; };
+    if (svc === 'tmdb' || (Hosts.SERVICES[svc] && Hosts.SERVICES[svc].guide)) return no((Hosts.SERVICES[svc] ? Hosts.SERVICES[svc].name : svc) + ' is a guide, it keeps its dom-ready adopt');
+    if (PREADOPT_SERVICES.indexOf(svc) === -1) return no('"' + svc.slice(0, 20) + '" is not a playback service');
+    const name = (Hosts.SERVICES[svc] && Hosts.SERVICES[svc].name) || svc;
+    if (serviceOfSrc(src) !== svc) return no('its first address is not ' + name + '\'s');
+    const url = normUrl(src);
+    let origin = '';
+    try { origin = new URL(url).origin; } catch { origin = ''; }
+    const w = getWindow();
+    const emb = embedder || (w && !w.isDestroyed() ? w.webContents : null);
+    const e = { service: svc, url, origin, host, seq: attachSeq, embedder: emb, timer: null };
+    e.timer = timers.set(() => {
+      if (pending.indexOf(e) === -1) return;
+      dropPending(e);
+      log(Hosts.HUB_NAME + ' player: not guarded at attach (no new guest started at its address within ' + (PREADOPT_WAIT_MS / 1000) + ' s): ' + host);
+    }, PREADOPT_WAIT_MS);
+    pending.push(e);
+    if (emb && typeof emb.once === 'function' && embeddersWatched && !embeddersWatched.has(emb)) {
+      embeddersWatched.add(emb);
+      emb.once('destroyed', () => { for (const x of pending.slice()) if (x.embedder === emb) dropPending(x); });
+    }
+    return { ok: true, service: svc };
+  }
+
+  /**
+   * main.js did-attach-webview: the guest exists and has not started loading. Its first main-frame navigation
+   * (did-start-navigation, before the request is sent) claims the entry with exactly that address, if the entry
+   * came before this guest's attach in the same window; the guest then gets adopt()'s guard. Nothing else is
+   * looked at: the listener goes with that first navigation.
+   */
+  function didAttach(contents) {
+    if (!contents || typeof contents.on !== 'function') return;
+    const seen = attachSeq;
+    let host = null;
+    try { host = contents.hostWebContents || null; } catch { host = null; }
+    const first = (a, b, c, e) => {
+      // Electron 44: a details object first (url, isMainFrame, isSameDocument); older builds: (event, url, inPlace, isMainFrame)
+      const obj = a && typeof a === 'object' && typeof a.url === 'string';
+      const url = obj ? a.url : String(b || '');
+      const main = obj ? a.isMainFrame !== false : e !== false;
+      const same = obj ? !!a.isSameDocument : !!c;
+      if (!main || same) return;
+      contents.removeListener('did-start-navigation', first);
+      const u = normUrl(url);
+      const mine = pending.filter((x) => x.seq <= seen && (!x.embedder || !host || x.embedder === host));
+      const hit = mine.find((x) => x.url === u);
+      if (hit) {
+        dropPending(hit);
+        const r = adopt(contents.id, { service: hit.service, origin: hit.origin });
+        if (!r || !r.ok) log(Hosts.HUB_NAME + ' player: not guarded at attach (' + ((r && r.reason) || 'no answer') + '): ' + hit.host);
+        return;
+      }
+      if (mine.length) log(Hosts.HUB_NAME + ' player: a new guest\'s first address matched no marked player waiting for it, not guarded at attach: ' + hostOf(url));
+    };
+    contents.on('did-start-navigation', first);
+  }
+
   /* --- sign-in sheets ------------------------------------------------------------------ */
 
   /*
@@ -628,6 +756,8 @@ function create(deps) {
 
   return {
     registerIpc,
+    willAttach,
+    didAttach,
     play,
     inside,
     setInside,
@@ -642,4 +772,4 @@ function create(deps) {
   };
 }
 
-module.exports = { create, PREFS_FILE, FLOOR_GB, MAX_TILES };
+module.exports = { create, PREFS_FILE, FLOOR_GB, MAX_TILES, PREADOPT_SERVICES, MARKER_KEY, PREADOPT_WAIT_MS };

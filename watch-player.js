@@ -243,6 +243,9 @@
     // Same as a tab (app.js buildWebview): allowpopups makes Chromium ASK, and main's
     // player handler answers -- in place, a sheet, a tab, or no.
     v.setAttribute('allowpopups', '');
+    // Main guards a marked player from its first request (watch-player-main.js willAttach): it reads and strips
+    // this before the guest exists. Main checks the service against its own list and the first address.
+    if (s.service) v.setAttribute('webpreferences', 'lumenplayer=' + s.service);
     MV('view', s, v);
     // The YouTube embed refuses to play without a Referer naming the app (watch-player-yt.js).
     var ref = X('referrer', s, url);

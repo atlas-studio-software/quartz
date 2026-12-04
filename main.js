@@ -562,6 +562,8 @@ const watchPlayer = (() => {
   const env = process.env;
   const test = {};
   if (t && env.QUARTZ_PLAYER_AUTH_HOSTS) test.authHosts = String(env.QUARTZ_PLAYER_AUTH_HOSTS).split(',').map((s) => s.trim()).filter(Boolean);
+  // A local fixture standing for a playback service at attach (pre-adopt): "127.0.0.1:<port>=<service>", comma separated.
+  if (t && env.QUARTZ_PLAYER_PREADOPT_HOSTS) test.preadoptHosts = String(env.QUARTZ_PLAYER_PREADOPT_HOSTS).split(',').map((s) => s.trim()).filter(Boolean);
   if (t && env.QUARTZ_PLAYER_FLOOR_GB !== undefined && Number.isFinite(Number(env.QUARTZ_PLAYER_FLOOR_GB))) test.floorGb = Number(env.QUARTZ_PLAYER_FLOOR_GB);
   // Multiview's RAM guard, simulated: while this file exists its number is the free RAM (TEST profile only).
   if (t && env.QUARTZ_PLAYER_FREE_FILE) test.freeFile = String(env.QUARTZ_PLAYER_FREE_FILE);
@@ -1249,6 +1251,11 @@ function createWindow() {
   // Electron 44 still lets a guest <webview> request its own preload / node
   // integration. Strip both so a page we navigate to can never elevate itself.
   win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    // Lumen's player marker (webpreferences "lumenplayer=<service>"): read and stripped here, before the guest
+    // exists, so the player is guarded from its first request (watch-player-main.js willAttach / didAttach).
+    if (watchPlayer && typeof watchPlayer.willAttach === 'function') {
+      try { watchPlayer.willAttach(webPreferences, params, win.webContents); } catch (err) { console.warn('[watch-player] will-attach: ' + String((err && err.message) || err).slice(0, 120)); }
+    }
     delete webPreferences.preload;
     delete webPreferences.preloadURL; // legacy key, still honoured by some builds
     webPreferences.nodeIntegration = false;
@@ -1291,6 +1298,12 @@ function createWindow() {
       delete params.plugins;
       delete params.enableblinkfeatures;
       delete params.webpreferences;
+    }
+  });
+  // The guest exists, not loading yet: a marked Lumen player is guarded at its first navigation (see above).
+  win.webContents.on('did-attach-webview', (_event, contents) => {
+    if (watchPlayer && typeof watchPlayer.didAttach === 'function') {
+      try { watchPlayer.didAttach(contents); } catch (err) { console.warn('[watch-player] did-attach: ' + String((err && err.message) || err).slice(0, 120)); }
     }
   });
 
