@@ -134,6 +134,8 @@ run('watch-multiview-e2e', async ({ check, launch, say, profileDir }) => {
     QUARTZ_WATCH_BOOT_GRACE_MS: '0',
     QUARTZ_WATCH_REBASE: JSON.stringify(srv.rebase),
     QUARTZ_WATCH_MIN_FREE_GB: '0',
+    // the local fronts stand for the playback services at attach (main's pre-adopt checks the first address)
+    QUARTZ_PLAYER_PREADOPT_HOSTS: Object.keys(srv.fronts).filter((s) => s !== 'tmdb').map((s) => new URL(srv.fronts[s].origin).host + '=' + s).join(','),
     QUARTZ_TEST_NO_WINDOW_FULLSCREEN: '1',
     QUARTZ_TEST_VMP: 'signed',
     QUARTZ_PLAYER_FREE_FILE: FREE_FILE,
@@ -550,6 +552,30 @@ run('watch-multiview-e2e', async ({ check, launch, say, profileDir }) => {
     await shoot('3up-b');
     await chrome.ev('WatchPlayer.close("e2e"), 1');
     await sleep(600);
+
+    /* ===== 13. fix B: four tiles in one burst, each guarded at attach with its own service ===== */
+    {
+      await chrome.waitFor(`!${ST}.open`, 8000).catch(() => 0);
+      const LOG = path.join(profileDir, 'quartz.log');
+      const logNow = () => { try { return fs.readFileSync(LOG, 'utf8'); } catch (e) { return ''; } };
+      const logAt = logNow().length;
+      const burst = [[FY + '/__p/burstA', 'youtube'], [FD + '/__p/burstB', 'disney'], [FH + '/__p/burstC', 'hulu'], [FP + '/__p/burstD', 'prime']];
+      // all four in one call (the first opens the layer, as in 12; the rest are added as tiles): their <webview>s
+      // attach back to back, before any first navigation has started
+      await chrome.ev(`(() => { ${burst.map(([u, s], i) => `openInLumen(${JSON.stringify(u)}, { service: ${JSON.stringify(s)}, title: ${JSON.stringify('Burst ' + (i + 1))}${i ? ', multi: true' : ''} });`).join(' ')} return 1; })()`);
+      const m13 = await waitN(4, 20000);
+      const tiles = m13 ? m13.tiles : [];
+      const held = [];
+      for (const t of tiles) held.push({ want: t.service, wcId: t.wcId, main: await chrome.ev(`window.api.watchPlayer.alive(${Number(t.wcId)})`).catch(() => null) });
+      say('burst ' + JSON.stringify(held));
+      check(tiles.length === 4 && held.every((h) => h.main && h.main.adopted === true && h.main.service === h.want) &&
+        new Set(held.map((h) => h.want)).size === 4,
+        'a four-tile burst: main guards every tile, each with its own service', held);
+      const lines = logNow().slice(logAt).split('\n').filter((l) => /not guarded at attach|matched no marked player/.test(l));
+      check(lines.length === 0, 'a four-tile burst: no tile was left unguarded at attach or matched to another', lines);
+      await chrome.ev('WatchPlayer.close("e2e"), 1');
+      await sleep(600);
+    }
     check(await chrome.ev('tabs.length') >= 1, 'Quartz is still up at the end');
     await q.quit();
   } finally {

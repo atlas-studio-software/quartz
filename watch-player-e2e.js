@@ -169,6 +169,8 @@ run('watch-player-e2e', async ({ check, launch, say, profileDir }) => {
     QUARTZ_EDGE_STUB: EDGE_STUB,
     QUARTZ_WATCH_MIN_FREE_GB: '0',
     QUARTZ_PLAYER_AUTH_HOSTS: '127.0.0.1:' + srv.auth.port,
+    // the local fronts stand for the playback services at attach (main's pre-adopt checks the first address)
+    QUARTZ_PLAYER_PREADOPT_HOSTS: Object.keys(srv.fronts).filter((s) => s !== 'tmdb').map((s) => new URL(srv.fronts[s].origin).host + '=' + s).join(','),
     QUARTZ_TEST_NO_WINDOW_FULLSCREEN: '1',
     QUARTZ_TEST_VMP: 'signed',
     // The local service fronts stand in for the real services' hosts, which the DRM page watcher runs on

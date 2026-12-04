@@ -142,6 +142,8 @@ run('watch-leak-e2e', async ({ check, launch, say, profileDir }) => {
     QUARTZ_EDGE_STUB: EDGE_STUB,
     QUARTZ_WATCH_MIN_FREE_GB: '0',
     QUARTZ_PLAYER_AUTH_HOSTS: '127.0.0.1:' + srv.auth.port,
+    // the local fronts stand for the playback services at attach (main's pre-adopt checks the first address)
+    QUARTZ_PLAYER_PREADOPT_HOSTS: Object.keys(srv.fronts).filter((s) => s !== 'tmdb').map((s) => new URL(srv.fronts[s].origin).host + '=' + s).join(','),
     QUARTZ_TEST_NO_WINDOW_FULLSCREEN: '1',
     QUARTZ_TEST_VMP: 'signed',
     QUARTZ_TEST_ADOPT_TRACE: ADOPT_TRACE,   // section 5's diagnostics: main's adopt asks, one JSON line each
@@ -414,6 +416,10 @@ run('watch-leak-e2e', async ({ check, launch, say, profileDir }) => {
     let lk5 = lk0;
     for (let i = 0; i < 30 && lk5.count === lk0.count; i++) { await sleep(200); lk5 = await leaks(); }
     const diagApp = await firstDiag('app');
+    // fix B: main guarded the marked player at attach, so the chrome's own ask at dom-ready finds it guarded
+    // ("again"). All false = the marker never reached will-attach-webview: the rule then is to stop and report.
+    check(diagApp.mainAdopt.length >= 1 && diagApp.mainAdopt[0].again === true,
+      'first load: main had already guarded the player when the chrome asked at dom-ready (pre-adopted at attach)', diagApp.mainAdopt);
     check(lk5.count === lk0.count + 1 && /hulu:/.test(lk5.last.reason) && huluLines() === hulu0 + 1,
       'first load: an app link in a frame while the page is still parsing is stopped, counted and logged', { before: lk0.count, after: lk5, lines: huluLines() - hulu0, diag: diagApp });
     await chrome.ev('WatchPlayer.close("e2e"), 1');
