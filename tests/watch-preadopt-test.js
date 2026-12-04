@@ -50,7 +50,9 @@ function world(testOpts) {
   const logs = [], sent = [], handlers = {}, views = [], guests = {};
   const chrome = new EventEmitter();
   chrome.tag = 'chrome';
-  const win = { on() {}, isDestroyed: () => false, webContents: chrome };
+  // as watch-leaks-harness.js's window: a page sheet is a child view of its contentView
+  const win = { on() {}, isDestroyed: () => false, webContents: chrome,
+    contentView: { kids: [], addChildView(v) { this.kids.push(v); }, removeChildView(v) { this.kids = this.kids.filter((k) => k !== v); } } };
   // the pending entries' expiry runs on these: nothing fires unless a test says so
   const timers = { due: [], set(fn, ms) { const t = { fn, ms, live: true }; this.due.push(t); return t; }, clear(t) { if (t) t.live = false; },
     fire() { const d = this.due.splice(0); d.forEach((t) => { if (t.live) t.fn(); }); } };
