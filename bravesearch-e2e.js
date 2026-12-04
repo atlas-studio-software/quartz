@@ -211,7 +211,11 @@ async function guest(urlRe, notId) {
     // ---- no key ------------------------------------------------------------------------------
     await omnibox('quartz crystal');
     await waitActiveUrl('/search\\.html\\?q=quartz/', 8000);
-    check(SEARCH_RE.test(await activeUrl()), 'omnibox search -> Quartz results page', await activeUrl());
+    // Read the url once: the check and its "got" text must describe the same value. Two reads let
+    // the test fail on one url and print another. On a miss, say what the chrome had at that moment.
+    const searchUrl = await activeUrl();
+    const onSearch = SEARCH_RE.test(searchUrl);
+    check(onSearch, 'omnibox search -> Quartz results page', onSearch ? searchUrl : searchUrl + ' | ' + await activeSeen());
     page = await guest(SEARCH_RE);
     let s = await settle("s.phase === 'problem'");
     check(s.problem === 'no-key' && s.problemTitle === 'No Brave Search key yet', 'no key: says so', s.problemTitle + ' | ' + s.problemDetail);
