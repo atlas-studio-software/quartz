@@ -196,7 +196,9 @@ if (hasApi) {
     check(gs.every((g) => g.listenerCount('will-navigate') === 1) && tab.listenerCount('will-navigate') === 0, 'four tiles and a tab out of order: each guest matched to its own attach', gs.map((g) => g.listenerCount('will-navigate')));
     const svcs = gs.map((g) => { const r = w.ipc('watch-player:adopt', { wcId: g.id }); return r && r.again; });
     check(svcs.every(Boolean), 'four tiles: each already guarded when the chrome asks at dom-ready', svcs);
-    check(w.logs.length === 0, 'four tiles and a tab: nothing to say', w.logs);
+    // the tab started while tiles were still waiting: it matched none of them, which is said (loud on purpose)
+    check(w.logs.length === 1 && /matched no marked player/.test(w.logs[0]) && /example\.com/.test(w.logs[0]),
+      'four tiles and a tab: only the tab is said (its first address matched no marked player)', w.logs);
   }
 
   /* ---- 7. entries are one-shot, expire, and only a guest attached after them may claim them ---- */
