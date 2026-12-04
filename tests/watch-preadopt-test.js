@@ -136,7 +136,8 @@ if (hasApi) {
     let prevented = false;
     g.emit('will-redirect', { preventDefault() { prevented = true; } }, 'https://away.example/x', false, true);
     check(prevented && w.views.length === 1, 'the first load: a redirect to another site is held in the layer (page sheet)', { prevented, views: w.views.length });
-    const r = g.openHandler({ url: 'disneyplus://open', disposition: 'foreground-tab' });
+    // no guard means no open handler: a FAIL line, never a crash (a red run must still count every check)
+    const r = typeof g.openHandler === 'function' ? g.openHandler({ url: 'disneyplus://open', disposition: 'foreground-tab' }) : null;
     check(r && r.action === 'deny' && w.sent.every((x) => x[0] !== 'open-url'), 'the first load: an app link is stopped, never a tab', r);
     // G2: the first-load page sheet has today's sheet prefs
     const wp = w.views[0] && w.views[0].opts && w.views[0].opts.webPreferences;
@@ -310,7 +311,7 @@ if (hasApi) {
     commit(g, 'https://www.disneyplus.com/play/d');
     check(w.ipc('watch-player:alive', { wcId: 86 }).service === '' && w.logs.filter((l) => /not the marked address/.test(l)).length === 1, 'another service\'s page under a Hulu entry: the Hulu hold is dropped and said', w.logs);
     const v0 = w.views.length;
-    const disney = g.openHandler({ url: 'https://www.disneyplus.com/browse', disposition: 'foreground-tab' });
+    const disney = typeof g.openHandler === 'function' ? g.openHandler({ url: 'https://www.disneyplus.com/browse', disposition: 'foreground-tab' }) : null;
     check(disney && disney.action === 'deny' && w.views.length === v0 + 1 && g.loads.length === 0,
       'until the chrome asks, the guard only restricts (no service, no origin: a new-tab link is a page sheet, not loaded in place)', { r: disney, views: w.views.length - v0, loads: g.loads });
     w.ipc('watch-player:adopt', { wcId: 86, service: 'disney', origin: 'https://www.disneyplus.com' });
