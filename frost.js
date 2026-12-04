@@ -662,15 +662,14 @@
         if (f.style.getPropertyValue('--fy') !== fy) f.style.setProperty('--fy', fy);
       }
       var copy = copies[kind];
-      var rect = { x: r.left, y: r.top, w: f.offsetWidth, h: f.offsetHeight };
       // the theme's own check only: the dark film in dark, the lift in light, and with it the
       // separation layer (sep of sepRgb over the film; 0 = none). Check off: neither.
       var lift = !checkOn ? null
-        : copy && geo ? liftFromPixels(copy.lum, geo, rect, dim, checkOn, themeNow)
+        : copy && geo ? liftFromPixels(copy.lum, geo, { x: r.left, y: r.top, w: f.offsetWidth, h: f.offsetHeight }, dim, checkOn, light ? 'light' : 'dark')
         : light ? fallbackFilm(dim, checkOn) : null;
       var key = rowKeyOf(f);
       seen.push({ f: f, kind: kind, key: key, lift: lift,
-        samples: key != null && lift && copy && geo ? samplesFromPixels(copy.lum, geo, rect) : null });
+        samples: key != null && lift && copy && geo ? samplesFromPixels(copy.lum, geo, { x: r.left, y: r.top, w: f.offsetWidth, h: f.offsetHeight }) : null });
     }
     // pass 2: a marked row of pills shares one pair (rowShare), worked out for the whole row at once
     var rows = groupRows(seen);
