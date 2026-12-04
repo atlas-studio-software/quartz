@@ -44,7 +44,10 @@ const Hosts = require('./watch-player-hosts');
 const PREFS_FILE = 'watch-player.json';
 /* Pre-adopt (fix B): a player <webview> is guarded from its first request. The chrome marks it with
    webpreferences="lumenplayer=<service>"; main reads and strips the marker in will-attach-webview (willAttach)
-   and guards the guest when its first main-frame navigation starts (didAttach), before the request goes out.
+   and guards the guest at did-attach-webview (didAttach), before its first request. Electron 44 has already
+   started that first navigation at did-attach and never reports it, so the guest is paired by ORDER: with the
+   one attach of its window since the last did-attach, only when that attach was marked. Its first committed
+   page is then checked against the marked address; a mismatch drops the hold back to the chrome's own adopt.
    Only these playback services, written out here on purpose (never TMDB or any guide, which keep their
    dom-ready adopt), and only when the <webview>'s first address is that service's. The guard is exactly
    adopt()'s: pre-adopt grants nothing a dom-ready adopt would not. */
@@ -378,6 +381,10 @@ function create(deps) {
   const pending = [];            // { service, url, origin, host, seq, embedder, timer }: marked attaches waiting for their guest
   let attachSeq = 0;             // counts every will-attach, so a guest can only claim an attach that came before its own
   const embeddersWatched = typeof WeakSet === 'function' ? new WeakSet() : null;
+  // Per window (its webContents): the will-attaches since its last did-attach ({ n, entry, seq }). A guest is paired
+  // only when exactly one came (n === 1) and it left a marked entry; anything else pairs nothing and is said.
+  const attachOrder = new Map();
+  const orderOf = (emb) => { const k = emb || 'window'; let st = attachOrder.get(k); if (!st) { st = { n: 0, entry: null, seq: 0 }; attachOrder.set(k, st); } return st; };
 
   function normUrl(url) { try { return new URL(String(url || '')).href; } catch { return ''; } }
   function serviceOfSrc(url) {
@@ -406,16 +413,30 @@ function create(deps) {
     if (!test.adoptTrace) return;
     try { fs.appendFileSync(test.adoptTrace, JSON.stringify(Object.assign({ at: Date.now() }, o)) + '\n'); } catch { /* a trace only */ }
   }
+  function embedderOf(embedder) {
+    if (embedder) return embedder;
+    const w = getWindow();
+    return w && !w.isDestroyed() ? w.webContents : null;
+  }
   function willAttach(webPreferences, params, embedder) {
-    if (!test.adoptTrace) return willAttachStep(webPreferences, params, embedder);
     const pr0 = params && typeof params === 'object' ? params : {};
-    const before = {
+    const before = test.adoptTrace ? {
       prWebpreferences: typeof pr0.webpreferences === 'string' ? pr0.webpreferences.slice(0, 200) : null,
       wpKeys: webPreferences && typeof webPreferences === 'object' ? Object.keys(webPreferences) : null,
       src: String(pr0.src || '').slice(0, 300),
-    };
+    } : null;
     const r = willAttachStep(webPreferences, params, embedder);
-    traceAttach(Object.assign({ kind: 'will-attach', seq: attachSeq }, before, { marker: r !== null, result: r, pending: pending.map((x) => x.url) }));
+    // every will-attach of the window counts (a tab's too): the next did-attach pairs only after exactly one
+    const emb = embedderOf(embedder);
+    const st = orderOf(emb);
+    st.n++;
+    st.seq = attachSeq;
+    st.entry = r && r.ok ? pending[pending.length - 1] || null : null;
+    if (emb && typeof emb.once === 'function' && embeddersWatched && !embeddersWatched.has(emb)) {
+      embeddersWatched.add(emb);
+      emb.once('destroyed', () => { for (const x of pending.slice()) if (x.embedder === emb) dropPending(x); attachOrder.delete(emb); });
+    }
+    if (before) traceAttach(Object.assign({ kind: 'will-attach', seq: attachSeq }, before, { marker: r !== null, result: r, pending: pending.map((x) => x.url) }));
     return r;
   }
   function willAttachStep(webPreferences, params, embedder) {
@@ -451,63 +472,85 @@ function create(deps) {
     const url = normUrl(src);
     let origin = '';
     try { origin = new URL(url).origin; } catch { origin = ''; }
-    const w = getWindow();
-    const emb = embedder || (w && !w.isDestroyed() ? w.webContents : null);
+    const emb = embedderOf(embedder);
     const e = { service: svc, url, origin, host, seq: attachSeq, embedder: emb, timer: null };
     e.timer = timers.set(() => {
       if (pending.indexOf(e) === -1) return;
       dropPending(e);
-      log(Hosts.HUB_NAME + ' player: not guarded at attach (no new guest started at its address within ' + (PREADOPT_WAIT_MS / 1000) + ' s): ' + host);
+      log(Hosts.HUB_NAME + ' player: not guarded at attach (no new guest attached for it within ' + (PREADOPT_WAIT_MS / 1000) + ' s): ' + host);
     }, PREADOPT_WAIT_MS);
     pending.push(e);
-    if (emb && typeof emb.once === 'function' && embeddersWatched && !embeddersWatched.has(emb)) {
-      embeddersWatched.add(emb);
-      emb.once('destroyed', () => { for (const x of pending.slice()) if (x.embedder === emb) dropPending(x); });
-    }
     return { ok: true, service: svc };
   }
 
   /**
-   * main.js did-attach-webview: the guest exists and has not started loading. Its first main-frame navigation
-   * (did-start-navigation, before the request is sent) claims the entry with exactly that address, if the entry
-   * came before this guest's attach in the same window; the guest then gets adopt()'s guard. Nothing else is
-   * looked at: the listener goes with that first navigation.
+   * main.js did-attach-webview: the guest exists, and on Electron 44 its first navigation has already started
+   * (never reported to main). It is paired by order: when exactly one will-attach of its window came since the
+   * last did-attach and that one left a marked entry, the guest gets adopt()'s guard now, as that entry's
+   * service. Two or more attaches in between pair nothing (said; the entries expire, said again) and the chrome
+   * guards the player at its first dom-ready as before. The pairing is then checked once (checkFirstPage).
    */
   function didAttach(contents) {
     if (!contents || typeof contents.on !== 'function') return;
     const seen = attachSeq;
     let host = null;
     try { host = contents.hostWebContents || null; } catch { host = null; }
-    const first = (a, b, c, e) => {
-      // Electron 44: a details object first (url, isMainFrame, isSameDocument); older builds: (event, url, inPlace, isMainFrame)
-      const obj = a && typeof a === 'object' && typeof a.url === 'string';
-      const url = obj ? a.url : String(b || '');
-      const main = obj ? a.isMainFrame !== false : e !== false;
-      const same = obj ? !!a.isSameDocument : !!c;
-      if (!main || same) return;
-      contents.removeListener('did-start-navigation', first);
-      const u = normUrl(url);
-      const mine = pending.filter((x) => x.seq <= seen && (!x.embedder || !host || x.embedder === host));
-      const hit = mine.find((x) => x.url === u);
-      if (test.adoptTrace) {
-        let id = null;
-        try { id = contents.id; } catch { id = null; }
-        traceAttach({ kind: 'first-nav', wcId: id, url: u, mine: mine.map((x) => x.url), pending: pending.map((x) => x.url), hit: !!hit });
-      }
-      if (hit) {
-        dropPending(hit);
-        const r = adopt(contents.id, { service: hit.service, origin: hit.origin });
-        if (!r || !r.ok) log(Hosts.HUB_NAME + ' player: not guarded at attach (' + ((r && r.reason) || 'no answer') + '): ' + hit.host);
-        return;
-      }
-      if (mine.length) log(Hosts.HUB_NAME + ' player: a new guest\'s first address matched no marked player waiting for it, not guarded at attach: ' + hostOf(url));
-    };
-    contents.on('did-start-navigation', first);
+    const key = host || embedderOf(null);
+    const st = orderOf(key);
+    const n = st.n, entry = st.entry;
+    st.n = 0;
+    st.entry = null;
+    const waiting = pending.filter((x) => !x.embedder || !key || x.embedder === key);
+    let claimed = '';
+    if (n === 1 && entry && pending.indexOf(entry) >= 0 && waiting.filter((x) => x.seq === entry.seq).length === 1) {
+      dropPending(entry);
+      const r = adopt(contents.id, { service: entry.service, origin: entry.origin });
+      if (r && r.ok) { claimed = entry.service; checkFirstPage(contents, entry); }
+      else log(Hosts.HUB_NAME + ' player: not guarded at attach (' + ((r && r.reason) || 'no answer') + '): ' + entry.host);
+    } else if (n > 1 && waiting.length) {
+      log(Hosts.HUB_NAME + ' player: not guarded at attach (attach order unclear: ' + n + ' attaches came before this guest\'s, so none is paired; the chrome guards it at its first dom-ready): '
+        + waiting.map((x) => x.host).join(', ').slice(0, 120));
+    }
     if (test.adoptTrace) {
       let id = null, url = '', loading = null;
       try { id = contents.id; url = contents.getURL(); loading = contents.isLoading(); } catch { /* gone */ }
-      traceAttach({ kind: 'did-attach', wcId: id, seq: seen, url, loading, pending: pending.map((x) => x.url) });
+      traceAttach({ kind: 'did-attach', wcId: id, seq: seen, n, claimed, url, loading, pending: pending.map((x) => x.url) });
     }
+  }
+
+  /**
+   * The guest's first committed page (did-navigate, main frame) must be the marked address. Electron 44 shows a
+   * server redirect's later hops (did-redirect-navigation) but not the first hop's own address, so after a
+   * redirect every hop and the page must be the marked service's. Anything else: the hold as that service is
+   * dropped (no service, no origins: the guard only restricts) and said; the chrome's dom-ready adopt then sets
+   * the service it knows. Checked once: both listeners go with the first page.
+   */
+  function checkFirstPage(contents, entry) {
+    const hops = [];
+    const onRedirect = (a, b, c, d) => {
+      const obj = a && typeof a === 'object' && typeof a.url === 'string';
+      const url = obj ? a.url : String(b || '');
+      const main = obj ? a.isMainFrame !== false : d !== false;
+      if (main) hops.push(url);
+    };
+    const onCommit = (_e, url) => {
+      contents.removeListener('did-navigate', onCommit);
+      contents.removeListener('did-redirect-navigation', onRedirect);
+      const page = String(url || '');
+      const ok = hops.length ? hops.concat([page]).every((h) => serviceOfSrc(h) === entry.service) : normUrl(page) === entry.url;
+      let id = null;
+      try { id = contents.id; } catch { id = null; }
+      if (test.adoptTrace) traceAttach({ kind: 'first-page', wcId: id, url: normUrl(page), hops: hops.length, want: entry.url, ok });
+      if (ok) return;
+      const p = players.get(id);
+      if (!p) return;
+      p.service = '';
+      p.origins = [];
+      const name = (Hosts.SERVICES[entry.service] && Hosts.SERVICES[entry.service].name) || entry.service;
+      log(Hosts.HUB_NAME + ' player: guarded at attach as ' + name + ', but its first page is not the marked address; that hold is dropped until the chrome asks at dom-ready: ' + hostOf(page));
+    };
+    contents.on('did-redirect-navigation', onRedirect);
+    contents.on('did-navigate', onCommit);
   }
 
   /* --- sign-in sheets ------------------------------------------------------------------ */
