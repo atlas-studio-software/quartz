@@ -66,8 +66,8 @@
    decides what Quartz paints.
 
    Pure parts (frost-harness.js): isBig, kindFor, coverGeometry, lumOf,
-   samplesFromPixels, liftFromPixels, filmFromPixels, effectiveDim. The DOM part runs only in the chrome
-   window.
+   samplesFromPixels, liftFromPixels, filmFromPixels, effectiveDim; rowShare, groupRows
+   (tests/pillrow-test.js). The DOM part runs only in the chrome window.
 
    Public surface: window.Frost = { refresh(), state(), ...pure }.
    ============================================================ */
@@ -202,6 +202,88 @@
       : { dim: d, source: 'saved', reason: 'your saved Dim' };
   }
 
+  /* ---- rows (SEPARATION.md "Rows of same-kind pills share one treatment") ----
+     A row of same-kind pills that reads as one set (the Home's Saved tiles, its shortcut chips) shares
+     ONE film and ONE separation layer, so the set never looks patchy over a picture that changes under it:
+       film  = the strongest film any pill in the row needs (light: the strongest lift);
+       layer = the strongest any pill asks for, lowered in SEP_STEP steps until every pill still meets its
+               text limit under film + layer (dark: the brightest tenth's luminance <= TARGET; light: the
+               darkest tenth's >= the lift's target), or is no worse than under its own pair.
+     The guard is look-sync's (separation()'s guardOk): the samples dimmed per channel, sorted by luminance,
+     the QUANTILE pick, the film then the layer laid over it. Readability wins over separation: a dark pill
+     among bright ones loses its white lift rather than push its neighbours' text past the limit. Cards (the
+     soft frost) and unmarked panels keep their own answer; a row of one is not a row. */
+  var SEP_STEP = 0.02;
+  var QUANTILE = BC && typeof BC.QUANTILE === 'number' ? BC.QUANTILE : 0.1;
+  var LIFT_RGB = BC && BC.LIFT_RGB ? BC.LIFT_RGB : [244, 247, 248];
+  var LIFT_TARGET = BC && typeof BC.LIFT_TARGET === 'number' ? BC.LIFT_TARGET : 0.386;
+
+  function relLum(c) { return 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]); }
+  function over(c, a, rgb) { return [c[0] * (1 - a) + rgb[0] * a, c[1] * (1 - a) + rgb[1] * a, c[2] * (1 - a) + rgb[2] * a]; }
+  function r2(v) { return Math.round(v * 100) / 100; }
+
+  /** The guard sample's luminance under film a then layer k (look-sync's separation() guard); null = no samples. */
+  function rowGuard(samples, dim, light, a, k) {
+    if (!Array.isArray(samples) || !samples.length) return null;
+    var keep = 1 - dim, seen = [];
+    for (var i = 0; i < samples.length; i++) {
+      var s = samples[i];
+      if (!Array.isArray(s) || s.length < 3) continue;
+      var rgb = [s[0] * keep, s[1] * keep, s[2] * keep];
+      seen.push({ rgb: rgb, l: relLum(rgb) });
+    }
+    if (!seen.length) return null;
+    seen.sort(light ? function (p, q) { return p.l - q.l; } : function (p, q) { return q.l - p.l; });
+    var g = seen[Math.floor(seen.length * QUANTILE)].rgb;
+    return relLum(over(over(g, a, light ? LIFT_RGB : FILM_RGB), k, SEP_RGB[light ? 'light' : 'dark']));
+  }
+
+  /**
+   * One pair for a row. members = [{ samples, lift: { alpha, sep } }] (samples as samplesFromPixels, lift as
+   * liftFromPixels, both before the row rule); dim the wash alpha; theme 'dark' | 'light'.
+   * -> { alpha, sep, sepRgb }, or null for an empty row. A row of one keeps its own pair.
+   */
+  function rowShare(members, dim, theme) {
+    if (!Array.isArray(members)) return null;
+    var list = members.filter(function (m) { return m && m.lift && typeof m.lift.alpha === 'number'; });
+    if (!list.length) return null;
+    var light = theme === 'light';
+    var sepRgb = SEP_RGB[light ? 'light' : 'dark'].slice();
+    if (list.length === 1) return { alpha: list[0].lift.alpha, sep: list[0].lift.sep > 0 ? list[0].lift.sep : 0, sepRgb: sepRgb };
+    var d = typeof dim === 'number' && isFinite(dim) ? dim : DIM_DEFAULT;
+    var a = 0, k = 0, i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].lift.alpha > a) a = list[i].lift.alpha;
+      if (list[i].lift.sep > k) k = list[i].lift.sep;
+    }
+    k = r2(Math.floor(r2(k / SEP_STEP)) * SEP_STEP);
+    function fits(m) {
+      var l = rowGuard(m.samples, d, light, a, k);
+      if (l == null) return true;
+      if (light ? l >= LIFT_TARGET - 1e-9 : l <= TARGET + 1e-9) return true;
+      var alone = rowGuard(m.samples, d, light, m.lift.alpha, m.lift.sep > 0 ? m.lift.sep : 0);
+      return light ? l >= alone - 1e-9 : l <= alone + 1e-9;
+    }
+    while (k > 0 && !list.every(fits)) k = Math.max(0, r2(k - SEP_STEP));
+    return { alpha: a, sep: k, sepRgb: sepRgb };
+  }
+
+  /**
+   * Which panels form a row: list = [{ key, kind }] in panel order (key = the row a page marked, null = none;
+   * kind = kindFor). -> [[index, ...], ...]: same key and the small frost ('light') only, two or more each.
+   */
+  function groupRows(list) {
+    var byKey = {}, order = [];
+    for (var i = 0; i < (list ? list.length : 0); i++) {
+      var p = list[i];
+      if (!p || p.key == null || p.key === '' || p.kind !== 'light') continue;
+      var key = String(p.key);
+      if (!Object.prototype.hasOwnProperty.call(byKey, key)) { byKey[key] = []; order.push(key); }
+      byKey[key].push(i);
+    }
+    return order.map(function (key) { return byKey[key]; }).filter(function (g) { return g.length >= 2; });
+  }
+
   var pure = {
     BITMAP_W: BITMAP_W, BLURS: BLURS, BIG_MIN: BIG_MIN, BIG_AREA: BIG_AREA, TARGET: TARGET, FILM_RGB: FILM_RGB,
     FILM_MAX: FILM_MAX, FILM_STEP: FILM_STEP, GRID: GRID, LEGIBILITY_FLOOR: LEGIBILITY_FLOOR,
@@ -209,8 +291,8 @@
     isBig: isBig, kindFor: kindFor, coverGeometry: coverGeometry, lumOf: lumOf,
     samplesFromPixels: samplesFromPixels, liftFromPixels: liftFromPixels, filmFromPixels: filmFromPixels,
     fallbackLift: fallbackLift, fallbackFilm: fallbackFilm, SEP_RGB: SEP_RGB,
-    effectiveDim: effectiveDim,
-    check: CHECK_MISSING ? 'off: ' + CHECK_MISSING : 'on',
+    effectiveDim: effectiveDim, rowShare: rowShare, groupRows: groupRows, SEP_STEP: SEP_STEP,
+    check:CHECK_MISSING ? 'off: ' + CHECK_MISSING : 'on',
   };
   if (typeof document === 'undefined' || typeof window === 'undefined') return pure;
 
