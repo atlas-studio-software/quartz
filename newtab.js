@@ -5209,6 +5209,7 @@ function renderHome(layout) {
    .frost element, lined up with the picture behind it; this marks them and
    asks for a re-line-up whenever the pieces moved. */
 let frostChipsWatched = false;
+let frostRowsMarked = false;
 function frostHome() {
   // The shortcut chips and Saved tiles are made on the fly: frost.js lines
   // them up by selector rather than by class.
@@ -5218,6 +5219,13 @@ function frostHome() {
     window.Frost.watch('.dock.is-alone');   // the Apps card, an island of its own
     window.Frost.watch('.home-edit-btn');   // the Edit pencil, an island pill
     frostChipsWatched = true;
+  }
+  // The Saved tiles and the shortcut chips each read as one set: each row shares one film and one
+  // separation layer (frost.js rowShare), so the set never looks patchy over the picture.
+  if (!frostRowsMarked && window.Frost && typeof window.Frost.rows === 'function') {
+    window.Frost.rows('.rtile');
+    window.Frost.rows('.chip');
+    frostRowsMarked = true;
   }
   // The clock is never an island: the design has it bare over the picture.
   const marks = document.querySelectorAll('.module[data-kind="card"]:not(.module-clock), #search, #stats');
