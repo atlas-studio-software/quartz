@@ -914,10 +914,12 @@ contextBridge.exposeInMainWorld('api', {
     testCapture: (o) => ipcRenderer.invoke('watch-player:test-capture', { width: Number(o && o.width) || 0, height: Number(o && o.height) || 0, wait: Number(o && o.wait) || 0 }),
     // Up next: a title ended in the layer; main answers what follows it on that service (or why nothing).
     upNext: (item) => ipcRenderer.invoke('watch-player:up-next', { item: item && typeof item === 'object' ? { id: String(item.id || ''), service: String(item.service || ''), title: String(item.title || ''), subtitle: String(item.subtitle || '') } : null }),
-    // main -> chrome: play / command / key / left / blocked / gone / sheet / sheet-gone
+    // the chrome could not give main's guest id at attach to exactly one loading slot: main logs it
+    attachedMiss: (wcId, matches) => ipcRenderer.invoke('watch-player:attached-miss', { wcId: Number(wcId), matches: Number(matches) || 0 }),
+    // main -> chrome: play / command / key / left / blocked / gone / sheet / sheet-gone / attached
     on: (name, cb) => {
       const ch = 'watch-player:' + String(name || '');
-      if (!/^watch-player:(play|command|key|left|blocked|gone|sheet|sheet-gone)$/.test(ch)) return () => {};
+      if (!/^watch-player:(play|command|key|left|blocked|gone|sheet|sheet-gone|attached)$/.test(ch)) return () => {};
       const handler = (_event, payload) => cb(payload);
       ipcRenderer.on(ch, handler);
       return () => ipcRenderer.removeListener(ch, handler);

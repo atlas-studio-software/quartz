@@ -250,19 +250,28 @@
     // The YouTube embed refuses to play without a Referer naming the app (watch-player-yt.js).
     var ref = X('referrer', s, url);
     if (ref) v.setAttribute('httpreferrer', ref);
+    // the address this <webview> was given: main names a guest it guards at attach by it (onAttached)
+    s.attachUrl = url;
     v.setAttribute('src', url);
     v.className = 'wp-view';
     s.view = v;
+    // s.wcId may already be set by main at attach (onAttached); the chrome's own ask still comes once, at the
+    // first dom-ready that has an id, and the id read here wins over main's.
+    var asked = false, readySeen = false;
     v.addEventListener('dom-ready', function () {
       if (s.view !== v) return;
-      var first = s.wcId === null;
-      try { s.wcId = v.getWebContentsId(); } catch (e) { s.wcId = null; }
-      if (first && api && s.wcId !== null) {
+      var firstReady = !readySeen;
+      readySeen = true;
+      var id = null;
+      try { id = v.getWebContentsId(); } catch (e) { id = null; }
+      if (id !== null) s.wcId = id;
+      if (!asked && api && s.wcId !== null) {
+        asked = true;
         api.adopt(s.wcId, s.service, originOf(s.url)).then(function (r) {
           if (!r || !r.ok) note('The player could not be guarded: ' + ((r && r.reason) || 'no answer'));
         }, function (err) { note('The player could not be guarded: ' + ((err && err.message) || err)); });
       }
-      if (first && L.open && s === focused()) { try { v.focus(); } catch (e) { /* not focusable yet */ } }
+      if (firstReady && L.open && s === focused()) { try { v.focus(); } catch (e) { /* not focusable yet */ } }
     });
     // s.pageTitle: the page's latest own title (a new document starts without one). The bar falls back to it
     // when the slot has no title of its own, so a move in the page that keeps its title (a &t= jump sends no
@@ -679,6 +688,27 @@
     L.sheetEl.hidden = false;
     placeSheet();
   }
+  // Main guards a marked player at attach and tells its guest id with the address the <webview> was given
+  // (watch-player-main.js didAttach). Before this the slot learned its id only at dom-ready, so a sheet the guard
+  // opened during the first load (onSheet: opener unknown) was dropped. The id goes to the ONE loading slot (no id
+  // yet) given that address; more than one, or none: nothing is set, and main is told (one log line there).
+  function onAttached(m) {
+    if (!m || typeof m.wcId !== 'number' || typeof m.url !== 'string' || !L.open) return;
+    if (slotOf(m.wcId)) return;                       // already some slot's: never a second one
+    var want = '';
+    try { want = new URL(m.url).href; } catch (e) { return; }
+    var hits = [];
+    for (var i = 0; i < L.slots.length; i++) {
+      var s = L.slots[i], at = '';
+      if (s.wcId !== null || !s.view) continue;       // a slot that has an id keeps it
+      try { at = new URL(String(s.attachUrl || '')).href; } catch (e) { at = ''; }
+      if (at === want) hits.push(s);
+    }
+    if (hits.length === 1) { hits[0].wcId = m.wcId; return; }
+    if (api && typeof api.attachedMiss === 'function') {
+      try { api.attachedMiss(m.wcId, hits.length).catch(function () { /* the log is best effort */ }); } catch (e) { /* gone */ }
+    }
+  }
   function hideSheet() {
     if (L.sheetEl) L.sheetEl.hidden = true;
     L.sheet = null;
@@ -756,6 +786,7 @@
       if (s && s.view && L.open) showState(s, 'failed', 'The player’s page closed.');
     });
     api.on('sheet', onSheet);
+    api.on('attached', onAttached);
     api.on('sheet-gone', function (m) { if (m && L.sheet && L.sheet.id === m.id) hideSheet(); });
     var drm = window.api && window.api.drm;
     if (drm && typeof drm.onSignal === 'function') {

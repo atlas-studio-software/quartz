@@ -384,6 +384,7 @@ function create(deps) {
   // Per window (its webContents): the will-attaches since its last did-attach ({ n, entry, seq }). A guest is paired
   // only when exactly one came (n === 1) and it left a marked entry; anything else pairs nothing and is said.
   const attachOrder = new Map();
+  const attachedHosts = new Map();   // wcId -> the claimed entry's host, for the chrome's "no single slot" line
   const orderOf = (emb) => { const k = emb || 'window'; let st = attachOrder.get(k); if (!st) { st = { n: 0, entry: null, seq: 0 }; attachOrder.set(k, st); } return st; };
 
   function normUrl(url) { try { return new URL(String(url || '')).href; } catch { return ''; } }
@@ -505,7 +506,15 @@ function create(deps) {
     if (n === 1 && entry && pending.indexOf(entry) >= 0 && waiting.filter((x) => x.seq === entry.seq).length === 1) {
       dropPending(entry);
       const r = adopt(contents.id, { service: entry.service, origin: entry.origin });
-      if (r && r.ok) { claimed = entry.service; checkFirstPage(contents, entry); }
+      if (r && r.ok) {
+        claimed = entry.service;
+        checkFirstPage(contents, entry);
+        // The chrome learns a slot's guest id only at its dom-ready, and drops a sheet whose opener no slot knows:
+        // tell it now (watch-player.js onAttached), so a sheet the guard opens during the first load is shown.
+        attachedHosts.set(contents.id, entry.host);
+        try { contents.once('destroyed', () => attachedHosts.delete(contents.id)); } catch { /* gone */ }
+        send('watch-player:attached', { wcId: contents.id, url: entry.url });
+      }
       else log(Hosts.HUB_NAME + ' player: not guarded at attach (' + ((r && r.reason) || 'no answer') + '): ' + entry.host);
     } else if (n > 1 && waiting.length) {
       log(Hosts.HUB_NAME + ' player: not guarded at attach (attach order unclear: ' + n + ' attaches came before this guest\'s, so none is paired; the chrome guards it at its first dom-ready): '
@@ -533,16 +542,31 @@ function create(deps) {
       const main = obj ? a.isMainFrame !== false : d !== false;
       if (main) hops.push(url);
     };
-    const onCommit = (_e, url) => {
+    const done = () => {
       contents.removeListener('did-navigate', onCommit);
       contents.removeListener('did-redirect-navigation', onRedirect);
+      contents.removeListener('did-fail-load', onFail);
+    };
+    // The marked address itself failed to load (main frame): no page of it ever commits, and what commits next
+    // (the layer's fallback, a retry) is another navigation. No verdict: the hold stays, the chrome adopts at dom-ready.
+    const onFail = (_e, code, _desc, failedUrl, isMainFrame) => {
+      if (isMainFrame === false) return;
+      done();
+      let id = null;
+      try { id = contents.id; } catch { id = null; }
+      if (test.adoptTrace) traceAttach({ kind: 'first-page', wcId: id, failed: Number(code), url: normUrl(failedUrl), want: entry.url, ok: null });
+    };
+    const onCommit = (_e, url) => {
+      done();
       const page = String(url || '');
       const ok = hops.length ? hops.concat([page]).every((h) => serviceOfSrc(h) === entry.service) : normUrl(page) === entry.url;
       let id = null;
       try { id = contents.id; } catch { id = null; }
-      if (test.adoptTrace) traceAttach({ kind: 'first-page', wcId: id, url: normUrl(page), hops: hops.length, want: entry.url, ok });
-      if (ok) return;
       const p = players.get(id);
+      // once the chrome has asked (its own adopt at dom-ready), its service is the one that counts: never dropped here
+      const asked = !!(p && p.chromeAsked);
+      if (test.adoptTrace) traceAttach({ kind: 'first-page', wcId: id, url: normUrl(page), hops: hops.length, want: entry.url, ok, chromeAsked: asked });
+      if (ok || asked) return;
       if (!p) return;
       p.service = '';
       p.origins = [];
@@ -551,6 +575,7 @@ function create(deps) {
     };
     contents.on('did-redirect-navigation', onRedirect);
     contents.on('did-navigate', onCommit);
+    contents.on('did-fail-load', onFail);
   }
 
   /* --- sign-in sheets ------------------------------------------------------------------ */
@@ -744,6 +769,8 @@ function create(deps) {
     on('watch-player:adopt', (p) => {
       const at = Date.now();
       const r = adopt(Number(p.wcId), p);
+      // the chrome's own ask: from here its service wins over the first-page check (checkFirstPage)
+      if (r && r.ok && players.has(Number(p.wcId))) players.get(Number(p.wcId)).chromeAsked = true;
       // TEST ONLY (test.adoptTrace, QUARTZ_TEST_ADOPT_TRACE under --test-profile): when the ask came and
       // where the guest was then. Off in a live Quartz (no file named).
       if (test.adoptTrace) {
@@ -753,6 +780,17 @@ function create(deps) {
         try { fs.appendFileSync(test.adoptTrace, JSON.stringify({ at, wcId: Number(p.wcId), ok: !!(r && r.ok), again: !!(r && r.again), reason: (r && r.reason) || '', url, loading }) + '\n'); } catch { /* a trace only */ }
       }
       return r;
+    });
+    // The chrome could not give main's guest id at attach to exactly one loading slot (watch-player.js onAttached):
+    // it set nothing; the slot learns its id at dom-ready. Said once per guest, host only.
+    on('watch-player:attached-miss', (p) => {
+      const id = Number(p.wcId);
+      if (!attachedHosts.has(id)) return { ok: false };
+      const host = attachedHosts.get(id);
+      attachedHosts.delete(id);
+      const n = Math.max(0, Math.min(99, Math.floor(Number(p.matches) || 0)));
+      log(Hosts.HUB_NAME + ' player: guarded at attach, but ' + (n ? n + ' loading slots' : 'no loading slot') + ' in the layer had its address, so none was given its id; it learns it at dom-ready: ' + host);
+      return { ok: true };
     });
     on('watch-player:mode', (p) => {
       mode = p.mode === 'grid' ? 'grid' : 'single';
