@@ -233,6 +233,9 @@ const TESTS = [
   { name: 'clockink', file: 'tests/clockink-test.js' },
   // ...and wired: the page, the tokens and CSS, newtab.js's events, frost.js's samples, the cap's log line.
   { name: 'clockink-wire', file: 'tests/clockink-wire-test.js' },
+  // The Home's pill rows (frost.js rowShare/groupRows): one film and one separation layer per row of Saved
+  // tiles or chips, the layer lowered in .02 steps until every pill keeps its text limit; wired in place().
+  { name: 'pillrow', file: 'tests/pillrow-test.js' },
   // Markets' charts (stockchart.js): scale, labels in their own gutter, the crosshair, which ranges the data can show.
   { name: 'stockchart', file: 'stockchart-harness.js' },
   // The Home's Markets card sizes, S / M / L: the stored size's validation (absent = M, no migration), a save
