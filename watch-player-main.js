@@ -301,6 +301,10 @@ function create(deps) {
     });
   }
 
+  // wcId -> the claimed entry's host, for the chrome's "no single slot" line. Emptied by adopt()'s own 'destroyed'
+  // listener: a pre-adopted guest wires exactly what adopt() wires, nothing more (watch-preadopt-test group 2).
+  const attachedHosts = new Map();
+
   function adopt(wcId, o) {
     const contents = guestOf(wcId);
     if (!contents) return { ok: false, reason: 'not a player guest of this window' };
@@ -369,6 +373,7 @@ function create(deps) {
     });
     contents.once('destroyed', () => {
       players.delete(wcId);
+      attachedHosts.delete(wcId);
       for (const id of Array.from(p.sheets)) closeSheet(id, 'its player closed');
       send('watch-player:gone', { wcId });
     });
@@ -384,7 +389,6 @@ function create(deps) {
   // Per window (its webContents): the will-attaches since its last did-attach ({ n, entry, seq }). A guest is paired
   // only when exactly one came (n === 1) and it left a marked entry; anything else pairs nothing and is said.
   const attachOrder = new Map();
-  const attachedHosts = new Map();   // wcId -> the claimed entry's host, for the chrome's "no single slot" line
   const orderOf = (emb) => { const k = emb || 'window'; let st = attachOrder.get(k); if (!st) { st = { n: 0, entry: null, seq: 0 }; attachOrder.set(k, st); } return st; };
 
   function normUrl(url) { try { return new URL(String(url || '')).href; } catch { return ''; } }
@@ -511,8 +515,7 @@ function create(deps) {
         checkFirstPage(contents, entry);
         // The chrome learns a slot's guest id only at its dom-ready, and drops a sheet whose opener no slot knows:
         // tell it now (watch-player.js onAttached), so a sheet the guard opens during the first load is shown.
-        attachedHosts.set(contents.id, entry.host);
-        try { contents.once('destroyed', () => attachedHosts.delete(contents.id)); } catch { /* gone */ }
+        attachedHosts.set(contents.id, entry.host);   // adopt()'s 'destroyed' listener deletes it
         send('watch-player:attached', { wcId: contents.id, url: entry.url });
       }
       else log(Hosts.HUB_NAME + ' player: not guarded at attach (' + ((r && r.reason) || 'no answer') + '): ' + entry.host);
