@@ -13,24 +13,51 @@ so the updater never sees them.
    git status
    ```
 
-2. Bump the version in `package.json` and `package-lock.json`, commit and push:
+2. Bump the version in `package.json` and `package-lock.json`, write the release notes in
+   `docs/releases/v<version>.md` (see `docs/releases/README.md`: it starts with `# Quartz <version>`,
+   at most 2,000 characters, for users), commit both and push:
 
    ```
-   npm version 0.2.0 --no-git-tag-version
-   git commit -am "Quartz 0.2.0"
+   npm version X.Y.Z --no-git-tag-version
+   git commit -am "Quartz X.Y.Z"
    git push origin master
    ```
 
    A version bump on its own does not make users run `npm ci`; the updater only runs it when the
    dependencies themselves change.
 
-3. Sign the tag, verify it, push it, and publish the release (the notes are what users see behind
-   "What's new"):
+3. Build the installer: Actions > **installer** > Run workflow (`.github/workflows/installer.yml`) on
+   `master` at that commit. It puts `Quartz-Setup.exe` on a **draft** release `v<version>` (see
+   "Installer" below). Nothing else builds it: not a desktop, and not cloudtest.
+
+4. Run the gate on the pushed commit and its full suite (see "Patch releases through the gate"):
 
    ```
-   node tools/release-tag.js --push
-   gh release create v0.2.0 --verify-tag --title "Quartz 0.2.0" --notes-file notes.md
+   node tools/release-gate.js <commit>
+   git worktree add --detach ../quartz-wt/gate-<short> <commit>
+   cd ../quartz-wt/gate-<short>
+   cloudtest --recipe quartz-core-public
+   node tools/release-gate.js <commit> --result=.cloudtest/<run id>
    ```
+
+   The gate prints these lines for the commit (`cloudtestCommand` in `tools/release-gate.js`).
+   cloudtest only runs the full suite (`node tools/run-suite.js --out=suite-out`, the recipe's own
+   command) on the pushed commit; it builds and publishes nothing. The only skips the gate accepts
+   are askclaude-e2e, mcp-e2e and smoke: an `updater-e2e` skip is NO-GO.
+
+5. Put the notes on the draft, sign the tag and publish, in one step from a separate clone of the
+   public repository on master at the commit:
+
+   ```
+   node tools/release-gate.js <commit> --result=<cloudtest run folder> --send --clone=<dir>
+   ```
+
+   `--send` sets the draft's body (its install text, a blank line, then the notes file), reads it
+   back, runs `release-tag.js --push`, and only then publishes the draft as the latest release. When
+   `--send` is refused (autonomy mode ON or PAUSED), a person does the same by hand: put the body the
+   gate printed on the draft, run `node tools/release-tag.js --push` in that clone, then open the draft
+   and **Publish release**. Never `gh release create`: the installer workflow already made the
+   release as a draft, and a new one would skip the gate's notes check.
 
    `release-tag.js` refuses a dirty tree, a HEAD that is not on the pushed default branch, and an
    existing tag. It signs `v<version>` with `git tag -s` (SSH signing, all settings on its own
@@ -38,9 +65,7 @@ so the updater never sees them.
    verify is deleted again and nothing is pushed. Never push a release tag by hand: an unsigned tag
    is refused by every copy that has a key (see "Signed release tags" below).
 
-   `--generate-notes` instead of `--notes-file` lists the commits since the last release.
-
-4. Check what the updater will see:
+6. Check what the updater will see:
 
    ```
    gh api repos/atlas-studio-software/quartz/releases/latest --jq .tag_name
@@ -50,8 +75,9 @@ Rules that keep updates safe:
 
 - The tag must be on the default branch, so every user's clone can fast-forward to it.
 - Never move or delete a published tag. If a release is wrong, publish a newer one.
-- To try a release without offering it to anyone, create it with `--draft` or `--prerelease`.
-- Every release tag is signed (step 3). An unsigned one is not offered to anyone who has a key.
+- To try a release without offering it to anyone, leave it a draft (the installer workflow's draft
+  is never offered) or mark it a pre-release.
+- Every release tag is signed (step 5). An unsigned one is not offered to anyone who has a key.
 - The updater reads the releases feed again before it installs anything, so a release put back to
   draft stops being installed at once, even from a card that is already showing.
 
@@ -67,6 +93,10 @@ show exactly one summary line, with 0 FAIL, between `@@cloudtest-begin@@` and
 under `.cloudtest-job/`, `.cloudtest/` or `.github/workflows/`, and its `command.sh` must be
 exactly the recipe's full-suite command. The run's exit code and conclusion are never read.
 While the studio's autonomy mode is ON or PAUSED, `--send` is refused: a person signs Quartz tags.
+The tools read that mode from the folder named by `QUARTZ_GATE_AUTONOMY_DIR` or by the repository's
+`git config quartz.autonomyDir <folder>`; `git config quartz.autonomyDir none` says the machine has
+no autonomy mode. The code names no folder of its own, and with neither set every `--send` (the
+gate's and the rollback's) is refused until the machine says which.
 `release-rollback.js --send` is refused while PAUSED, and while ON when `quartz-release` or
 `quartz-rollback` is held. Only `--send --clone=<dir>` publishes: from a separate clone on master at the commit,
 and only once the installer workflow's draft for that commit carries `Quartz-Setup.exe`. Every
@@ -101,7 +131,7 @@ It never publishes, never creates a tag, and refuses to touch a published releas
 
 To publish that draft, the tag still has to be signed first, or every clone with a key refuses it:
 
-1. `node tools/release-tag.js --push` (step 3 above) on the same commit the draft was built from.
+1. `node tools/release-tag.js --push` (step 5 above) on the same commit the draft was built from.
 2. Open the draft, check it names that tag and has `Quartz-Setup.exe`, then **Publish release**.
 
 The asset name never changes, so `releases/latest/download/Quartz-Setup.exe` always gets the newest
