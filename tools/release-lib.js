@@ -86,7 +86,7 @@ function autonomyLine(cls, target, result, why) {
 /* ---- the studio's autonomy mode (one formula for every reader) ------------------------------------ */
 
 // The folder that holds the studio's mode.json lives outside the repository, and the code names no
-// default for it. It comes from, in order: the caller's option (--autonomy-dir in the tests),
+// default for it. It comes from, in order: the caller's option (o.autonomyDir, used by the tests),
 // QUARTZ_GATE_AUTONOMY_DIR, or the repository's `git config quartz.autonomyDir` (like
 // quartz.releaseSigningKey). The word "none" says the machine has no autonomy mode (OFF).
 // Nothing set at all is NOT read as OFF: the outward steps refuse until the machine says which.
