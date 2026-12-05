@@ -339,7 +339,7 @@ const candles = (rs) => rs.filter((r) => r.path === '/api/v1/stock/candle');
     'Settings shows main\'s note as it is and adds no reason of its own');
   check(!/only this PC|local only/i.test(setSrc), 'settings.js never says "only this PC" or "local only"');
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').replace(/\r\n/g, '\n').replace(/\n\s+/g, ' ');
-  check(readme.includes("Finnhub (live stock prices; it gets the ticker symbols and your key, and sees your IP address; Finnhub's terms say it may keep these requests in its logs)"),
+  check(readme.includes("Finnhub (live stock prices; it gets the ticker symbols and your key (in a request header, and in the live feed's web address), and sees your IP address; Finnhub's terms say it may keep these requests in its logs)"),
     'README\'s privacy list carries the Finnhub line with the reviewed phrases');
   for (const f of ['main.js', 'preload.js', 'settings.js', 'newtab.js', 'newtab.html', 'index.html']) {
     check(!/yahoo/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8')), f + ' names no yahoo host');
