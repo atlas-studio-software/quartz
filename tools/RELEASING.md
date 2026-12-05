@@ -43,6 +43,11 @@ so the updater never sees them.
    notes that say so are right. If it prints a value, signing is on: change the notes' Installing
    line (and `docs/releases/v<version>.md` at the release commit) before anything is published.
 
+   While the installer is unsigned, a person also opens the Smart App Control support link that the
+   README's Install section and the installer's draft text give, once, in a browser, and confirms it
+   still resolves before anything is published (no tool fetches it):
+   https://support.microsoft.com/en-us/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003
+
 4. Run the gate on the pushed commit and its full suite (see "Patch releases through the gate"):
 
    ```
