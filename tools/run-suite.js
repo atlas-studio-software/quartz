@@ -327,6 +327,9 @@ const TESTS = [
   // tag unused, 48 h cap, notes, the cloudtest verdict from the summary line, --send's order and
   // refusals, (a) withdraw and (b) the rollback commit, and the gate's rollback waiver.
   { name: 'release-gate', file: 'tests/release-gate-test.js', timeout: 300 },
+  // Where those tools find the autonomy mode (release-lib.js autonomyFor): no folder named in the code;
+  // the option, QUARTZ_GATE_AUTONOMY_DIR or `git config quartz.autonomyDir`; nothing set = --send refuses.
+  { name: 'release-autonomy', file: 'tests/release-autonomy-test.js' },
   // The same in a real Quartz: the card, the Update button, a real update and the relaunch.
   { name: 'updater-e2e', file: 'tests/updater-e2e.js', e2e: true },
   // uvquiet's default mode (every activateUvLoop skipped) in a real Electron: work still runs on time.
