@@ -85,10 +85,35 @@ function autonomyLine(cls, target, result, why) {
 
 /* ---- the studio's autonomy mode (one formula for every reader) ------------------------------------ */
 
-// Outside the repository; on any other machine it is absent, which is OFF. Tests point
-// QUARTZ_GATE_AUTONOMY_DIR at a temp folder (honoured by autonomyDir() only).
-const AUTONOMY_DIR = require('path').join(require('os').homedir(), 'helm-team', 'atlas-studio', 'autonomy');
-function autonomyDir(opt) { return opt || process.env.QUARTZ_GATE_AUTONOMY_DIR || AUTONOMY_DIR; }
+// The folder that holds the studio's mode.json lives outside the repository, and the code names no
+// default for it. It comes from, in order: the caller's option (--autonomy-dir in the tests),
+// QUARTZ_GATE_AUTONOMY_DIR, or the repository's `git config quartz.autonomyDir` (like
+// quartz.releaseSigningKey). The word "none" says the machine has no autonomy mode (OFF).
+// Nothing set at all is NOT read as OFF: the outward steps refuse until the machine says which.
+const AUTONOMY_NONE = 'none';
+
+/** The configured folder from the option or the environment, or '' (then ask git config). */
+function autonomyDir(opt) { return String(opt || process.env.QUARTZ_GATE_AUTONOMY_DIR || ''); }
+
+/**
+ * Where the autonomy mode lives, and its state, for one outward step.
+ * Resolves { dir, from, state, why }: state 'ON' | 'PAUSED' | 'OFF', or 'UNSET' when nothing says
+ * where the folder is (the caller refuses with `why`). `sh` is the caller's injectable runner.
+ */
+async function autonomyFor(opt, sh, cwd, now) {
+  let dir = autonomyDir(opt);
+  let from = opt ? 'option' : dir ? 'QUARTZ_GATE_AUTONOMY_DIR' : '';
+  if (!dir) {
+    const r = await (sh || run)('git', ['config', '--get', 'quartz.autonomyDir'], { cwd: cwd || process.cwd() });
+    dir = r && r.code === 0 ? String(r.stdout || '').trim() : '';
+    if (dir) from = 'git config quartz.autonomyDir';
+  }
+  if (!dir) {
+    return { dir: '', from: '', state: 'UNSET', why: 'nothing says where the autonomy mode lives: run "git config quartz.autonomyDir <folder>" (or "git config quartz.autonomyDir none" on a machine without one), or set QUARTZ_GATE_AUTONOMY_DIR' };
+  }
+  if (dir === AUTONOMY_NONE) return { dir: '', from, state: 'OFF', why: from + ' says none' };
+  return { dir, from, state: modeState(dir, now), why: '' };
+}
 
 /** mode.json as an object, or null (missing, unreadable, not JSON, not an object, an array). */
 function readMode(dir) {
@@ -132,4 +157,4 @@ function modeHolds(dir, cls) {
   return !!mode && Array.isArray(mode.holds) && mode.holds.includes(cls);
 }
 
-module.exports = { SLUG, API, INSTALLER_ASSET, CAP_MS, run, fetchJson, readFeed, parseVersion, patchOnly, autonomyLine, AUTONOMY_DIR, autonomyDir, readMode, modeState, modeHolds };
+module.exports = { SLUG, API, INSTALLER_ASSET, CAP_MS, run, fetchJson, readFeed, parseVersion, patchOnly, autonomyLine, AUTONOMY_NONE, autonomyDir, autonomyFor, readMode, modeState, modeHolds };

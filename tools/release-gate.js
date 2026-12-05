@@ -41,7 +41,8 @@
  * AUTONOMOUS MODE. In v1 a human signs Quartz tags: while the studio's autonomy mode is ON or
  * PAUSED, --send is refused before anything is checked or sent (the gate still prepares and judges
  * the release). The state is release-lib.js modeState(), the autonomy contract's one formula; only
- * OFF lets --send go on. QUARTZ_GATE_AUTONOMY_DIR points tests at a temp folder.
+ * OFF lets --send go on. The mode's folder comes from QUARTZ_GATE_AUTONOMY_DIR or the repository's
+ * `git config quartz.autonomyDir` ("none" = no autonomy mode); with neither set --send is refused.
  *
  * WHAT --send DOES, in order, stopping at the first failure:
  *   1. <dir> must be a separate clone (release-tag.js needs the default branch checked out, which a
@@ -418,7 +419,9 @@ async function send(o, base, k) {
   const { tag, sha } = base;
   const dir = o.clone ? path.resolve(o.clone) : '';
   const refuse = (why) => { say('release-gate: --send refused: ' + why); return finish('refused', why, base); };
-  const state = L.modeState(L.autonomyDir(o.autonomyDir), o.now ? o.now() : Date.now());
+  const auto = await L.autonomyFor(o.autonomyDir, sh, o.cwd || process.cwd(), o.now ? o.now() : Date.now());
+  const state = auto.state;
+  if (state === 'UNSET') return refuse(auto.why);
   if (state === 'ON') return refuse('autonomy mode is ON, and in v1 a human signs Quartz tags: the gate prepares the release, a person runs release-tag.js and publishes');
   if (state === 'PAUSED') return refuse('paused: autonomy mode is PAUSED, which refuses every outward action, and in v1 a human signs Quartz tags anyway');
   if (!dir) return refuse('--send needs --clone=<dir>: a separate clone of the public repository on master at ' + sha.slice(0, 7));
