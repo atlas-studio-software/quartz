@@ -30,6 +30,19 @@ so the updater never sees them.
    `master` at that commit. It puts `Quartz-Setup.exe` on a **draft** release `v<version>` (see
    "Installer" below). Nothing else builds it: not a desktop, and not cloudtest.
 
+   Before that run, confirm whether code signing is on for it, because the release notes say
+   whether the installer is signed. Signing runs only when the repository variable
+   `SIGNPATH_ORGANIZATION_ID` is set. Check it with one read-only call (a maintainer with access to
+   the repository's Actions variables runs it):
+
+   ```
+   gh variable get SIGNPATH_ORGANIZATION_ID --repo atlas-studio-software/quartz
+   ```
+
+   An error saying the variable was not found means it is unset: the installer is unsigned, and
+   notes that say so are right. If it prints a value, signing is on: change the notes' Installing
+   line (and `docs/releases/v<version>.md` at the release commit) before anything is published.
+
 4. Run the gate on the pushed commit and its full suite (see "Patch releases through the gate"):
 
    ```

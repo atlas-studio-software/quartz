@@ -13,7 +13,7 @@ It is unofficial and not affiliated with any of the services it works with (see
 
 **[Quartz-Setup.exe](https://github.com/atlas-studio-software/quartz/releases/latest/download/Quartz-Setup.exe)**
 for Windows 11 (x64): run it, and Quartz is in your Start Menu. No Node.js or git needed. See
-[Install](#install) for what it does, the SmartScreen warning, and how to uninstall.
+[Install](#install) for what it does, the SmartScreen warning and Smart App Control, and how to uninstall.
 
 Or run it from source, which needs Node.js 22.12 or newer but below 27, and git
 ([Requirements](#requirements)):
@@ -73,6 +73,17 @@ npm start
 2. Windows SmartScreen says "Windows protected your PC", because the installer is not code-signed
    yet (see [Code signing policy](#code-signing-policy)). Click **More info**, check the app is
    `Quartz-Setup.exe`, then **Run anyway**.
+
+   Your browser may also warn that `Quartz-Setup.exe` isn't commonly downloaded. That warning is
+   for files Microsoft doesn't know well yet; it's different from a warning that a file might be
+   malicious. If you ever see that one, don't open the file.
+
+   **If Smart App Control is on** (Windows 11), Windows blocks `Quartz-Setup.exe` with no Run
+   anyway, because the installer isn't signed, and Microsoft says there's no way to allow a single
+   app. Turning Smart App Control off is your choice; Microsoft explains it, and when it can be
+   turned back on,
+   [here](https://support.microsoft.com/en-us/topic/what-is-smart-app-control-285ea03d-fa88-4d56-882e-6698afdb7003).
+   If it's turned on again later, it blocks Quartz too, since Quartz itself isn't signed either.
 3. It installs for your Windows user only, into `%LOCALAPPDATA%\Programs\Quartz`, with no
    administrator prompt; adds Quartz to the Start Menu (not the desktop); and opens Quartz. A
    first-run screen offers to make Quartz your default browser; that last step is always yours,
@@ -319,7 +330,7 @@ And **only when you use the feature**:
   and the scrcpy server from GitHub, then talks to your phone over adb;
 - features that take your own API key, which send your query or ticker symbols and that key to that
   service: Brave Search (`api.search.brave.com`), Anthropic (AI answers), Finnhub (live stock prices;
-  it gets the ticker symbols and your key, and sees your IP address; Finnhub's terms say it may keep
+  it gets the ticker symbols and your key (in the live feed's web address), and sees your IP address; Finnhub's terms say it may keep
   these requests in its logs), TMDB (Lumen). Quartz's search results page, including
   Images, then loads thumbnails from Brave's image proxy (`imgs.search.brave.com`), without the key;
 - pinned score cards (ESPN and NHL feeds), refreshed while a card is pinned, also after a restart;
