@@ -1187,6 +1187,49 @@ Found, and not ours to fix:
   Electron 44 app: `app.getPath('userData')` creates the folder, so the move computes the path
   instead of asking for it; and `dialog.showErrorBox` shows a real box before `ready`.
 
+### Quartz 0.1.3 (2026-11-27 to 2026-12-04)
+
+Everything since v0.1.2 that a user can see; the tests and tools that came with it are in `git log`.
+
+- Home clock: it takes light or dark ink from the picture under it (`clockink.js`), with a soft
+  scrim at its cap, keeps the last side across tabs, and fades when the picture changes.
+- Home pictures: a new picture fades in over the old one while the Home is up, and a window's
+  first Home rises in once. The islands repair a picture box that left part of the Home bare (the
+  "black Home"); lined up with the monitor, they repair only where the window shows its picture.
+- Markets: the card comes in S, M (the default) and L; S and M show no selected-line fill. History
+  comes from Finnhub only (above). Finnhub's REST answers skip the HTTP cache, the key goes in a
+  header instead of the URL, and answers an older version cached are cleared once; the clean-up's
+  failure text is a fixed word, never a raw error.
+- Customize shows the Home exactly as it is outside Customize; a refused drop takes its edit box
+  back, and the Add to Home tray counts as taken.
+- Now playing says why it can't see the music, shows a track with no title, waits for the host's
+  session read before giving up, says when its buttons fail, follows the song, and judges art that
+  arrives without a hash by its bytes.
+- The Home logo is the full-colour Quartz mark in both themes; the session card's state word is
+  15 px / 600; Saved tiles and shortcut chips are rows that share one film and one separation layer.
+- Tabs: the sliding highlight follows a dragged tab and slides into its slot on drop, stays inside
+  the strip when a tab is half scrolled out, rides the strip's scroll mid-slide, and ends on the
+  active tab after the chips re-fit. The animation and its timing are unchanged.
+- Look: look-sync v2.3 and then v2.4 are vendored, so islands stand out from very dark or very pale
+  pictures in both themes, and an island's shade eases instead of snapping.
+- Search: Quartz's Brave results page has an Images tab; every result picture comes through
+  Brave's image proxy and skips the disk cache.
+- Typing: an Enter before the tab strip exists waits for it, and an address typed before a new tab
+  is ready loads exactly once (the second of two early addresses wins).
+- Ad blocker: no scriptlets on chatgpt.com or on a site the blocker is off for; each request is
+  judged against its real page, not the referrer; a page's scriptlets go in as one script; redirect
+  stand-ins are served from their own scheme with random keys; a rule request from inside a frame
+  injects nothing into the page itself.
+- Streaming: the DRM page watcher wraps EME only on the known streaming sites and gets its site list
+  when it is created. Lumen's players are guarded from their first request: main pre-adopts a marked
+  player at attach, and the chrome learns its id there. Multiview asks a tile's page only after its
+  dom-ready.
+- Privacy: the client-hint error line names the host, never the URL, and the client hints on the
+  wire carry the brands the page reads. `ws` is locked at 8.23.0 for GHSA-37g9-w4hg-h9qr.
+- F12 with the chrome focused opens the tab's devtools.
+- Install text: the unsigned text covers the download warning and Smart App Control; the signed
+  text links the code signing policy on the current repo.
+
 ## Things to know
 
 - A forced kill can lose the last few seconds of tab state. A normal close cannot — the strip is
