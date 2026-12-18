@@ -32,18 +32,40 @@ function listen(port) {
 }
 const closeSrv = (srv) => new Promise((r) => srv.close(() => r()));
 
-/* A window of ports on 127.0.0.1 with nothing listening, around a free port the OS hands out. */
+/* A window of ports on 127.0.0.1 with nothing listening, near a free port the OS hands out.
+ * The window is clamped into PORT_FLOOR..PORT_CEIL whatever port the OS gives: Windows hands out
+ * 49152-65535, and near the top a window built only from `base` would be empty (low > high) and
+ * pass as "quiet", so every scan below would dial 0 ports. windowFor() throws rather than return
+ * an empty or out-of-range window. QUARTZ_PHONESCAN_TEST_BASE forces the base port (tests the
+ * high-port path without waiting for the allocator to get there). */
+const PORT_FLOOR = 1025, PORT_CEIL = 65000;
+function windowFor(base, width, attempt) {
+  if (!(Number.isInteger(width) && width > 0)) throw new Error('quietWindow: bad width ' + width);
+  const first = Math.max(PORT_FLOOR + 1, Math.min(base - (base % 2) - width, PORT_CEIL - 2 * width));
+  const step = (attempt || 0) * (2 * width + 2);            // a retry moves to a fresh window: down, or up near the floor
+  let low = first - step >= PORT_FLOOR + 1 ? first - step : first + step;
+  low -= low % 2;                                          // even low, so the window has both parities
+  const high = low + 2 * width;
+  if (!(low >= PORT_FLOOR && high <= PORT_CEIL && high - low === 2 * width)) {
+    throw new Error('quietWindow: empty or out-of-range window ' + low + '-' + high + ' from base port ' + base);
+  }
+  return { low, high };
+}
 async function quietWindow(width) {
+  const forced = Number(process.env.QUARTZ_PHONESCAN_TEST_BASE) || 0;
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const probe = await listen(0);
-    const base = probe.address().port;
-    await closeSrv(probe);
-    const low = Math.max(1025, base - (base % 2) - width);   // even low, so the window has both parities
-    const high = Math.min(65000, low + 2 * width);
+    let base = forced;
+    if (!base) {
+      const probe = await listen(0);
+      base = probe.address().port;
+      await closeSrv(probe);
+    }
+    const { low, high } = windowFor(base, width, attempt);
     const ports = [];
     for (let p = low; p <= high; p += 1) ports.push(p);
     const r = await scan.createScan('127.0.0.1', ports, { rate: 100000, concurrency: 200, dialMs: 1000, accept: async () => ({ ok: false }) }).promise;
-    if (!r.open.length) return { low, high };
+    if (r.scanned !== ports.length) throw new Error('quietWindow: dialled ' + r.scanned + ' of ' + ports.length + ' ports in ' + low + '-' + high);
+    if (!r.open.length) return { low, high, base };
   }
   throw new Error('no quiet port window on 127.0.0.1');
 }
@@ -78,7 +100,17 @@ async function quietWindow(width) {
   }
 
   /* ---- 3. createScan against real sockets ---- */
+  /* The window helper itself: never empty, never past PORT_CEIL, whatever base port the OS gives. */
+  for (const b of [1024, 1025, 30000, 49152, 64959, 64960, 65000, 65001, 65200, 65400, 65530, 65535]) {
+    const w = windowFor(b, 40, 0), w2 = windowFor(b, 40, 3);
+    check(w.high - w.low === 80 && w.low % 2 === 0 && w.low >= PORT_FLOOR && w.high <= PORT_CEIL
+      && w2.high - w2.low === 80 && w2.low >= PORT_FLOOR && w2.high <= PORT_CEIL && (w2.high < w.low || w2.low > w.high), 'window: base ' + b + ' gives ' + w.low + '-' + w.high + ' (retry 3: ' + w2.low + '-' + w2.high + ')');
+  }
+  let threw = false;
+  try { windowFor(65400, 40000, 0); } catch (e) { threw = /empty or out-of-range/.test(e.message); }
+  check(threw, 'window: a window that cannot fit throws instead of passing as quiet');
   const win = await quietWindow(40);
+  check(win.high - win.low === 80, 'window: the quiet window has 81 ports (' + win.low + '-' + win.high + ' from base ' + win.base + ')');
   const range = scan.scanOrder(win.low, win.high, []);
   {
     const target = win.low + 7;   // odd
