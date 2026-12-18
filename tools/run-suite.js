@@ -71,6 +71,10 @@ const TESTS = [
   { name: 'imgcache', file: 'imgcache-harness.js' },
   // A log line names a request's host, never its URL (safehost.js; main.js's client-hint catch uses it).
   { name: 'safehost', file: 'tests/safehost-test.js' },
+  // The Phone workspace finds Wireless debugging's new port by scanning the phone's own address (phonescan.js):
+  // scope, odd-first order, found / swept / cancel with no socket left / tries, the back-off, and phone.js's
+  // use of it against a stub adb and fake-phone listeners on 127.0.0.1.
+  { name: 'phonescan', file: 'tests/phonescan-test.js' },
   // An omnibox Enter before the tab strip exists waits for it (app.js navigateActiveTab; the bravesearch-e2e CI flake).
   { name: 'omnibox-early', file: 'tests/omnibox-early-test.js' },
   // An address typed while the tab's guest is still being made loads exactly once: dropped (loaded at the

@@ -205,8 +205,22 @@
  * before connecting (otherwise `adb connect` answers "already connected", a
  * lie); when 5555 is refused, ask `adb mdns services` where Wireless debugging
  * moved to, connect on that LAN ip:port, re-pin 5555 and reconnect on the
- * Tailscale address so it keeps working away from home; and if discovery finds
- * nothing, say in plain words that the port must be read off the phone. Every
+ * Tailscale address so it keeps working away from home. mDNS does not cross
+ * Tailscale, so when it finds nothing AND the phone is up (its port refused
+ * rather than stayed silent) AND the address is the user's own network
+ * (Tailscale or a LAN: phonescan.scanScope), SCAN that one address for the new
+ * port (phonescan.js: odd ports of 32768-60999 first, then even), hand each
+ * open port to `adb connect` until one is a `device`, and pin and reconnect
+ * exactly as after mDNS. The scan narrates itself in device.reason ("looking
+ * for Wireless debugging's new port on <host>… N of M ports"; device.state is
+ * 'connecting' meanwhile), names every open port that was not adb, and a scan
+ * that found nothing is not repeated by the automatic retries for 30 min —
+ * only Connect/Retry, or the phone dropping off the network and coming back,
+ * scans again sooner. Connect/Retry, Disconnect, Forget, turning the link off
+ * and quitting cancel a running scan (every socket closed). If the scan finds
+ * nothing, Wireless debugging is most likely OFF (it does not run on
+ * cellular): NEW_PORT_MESSAGE says so and still offers reading the port off
+ * the phone. A phone that answers nothing at all is never scanned. Every
  * adb call's stderr becomes the reason. All adb calls are serialised: one child
  * process at a time, each with its own timeout.
  *
@@ -238,6 +252,7 @@ const net = require('net');
 const https = require('https');
 const crypto = require('crypto');
 const { spawn, spawnSync, execFile } = require('child_process');
+const phonescan = require('./phonescan');
 
 /* `ws` is a dependency (package.json), but a missing/broken install must be a
    visible reason on the page, not a crash on require. */
@@ -322,13 +337,21 @@ const AWAY_LATENCY_MS = 60;   // profile 'auto' picks 'away' above this
 const AUTO_SWITCH_TICKS = 3;  // …after this many probes agree, mid-stream
 const RTT_TIMEOUT_MS = 2500;  // one TCP round-trip probe's own ceiling
 
-/* What the page must say when the phone has changed Wi-Fi network, 5555 is
-   refused and adb's mDNS discovery found nothing: there is genuinely nothing
-   left but reading the new port off the phone. Word for word, because it is the
-   only instruction that gets the mirror back. */
-const NEW_PORT_MESSAGE = 'Wireless debugging is on a new port since the phone changed networks'
-  + " — read the port on the phone's Wireless debugging screen and press Connect"
+/* The manual way back, offered whenever the new port could not be found by
+   itself: read it off the phone. */
+const MANUAL_PORT_HINT = "read the port on the phone's Wireless debugging screen and press Connect"
   + ' (the 5555 pin is lost whenever the phone changes Wi-Fi)';
+/* What the page says when the phone answers (5555 refused), mDNS found nothing
+   and the port scan found no Wireless debugging either: then it is most likely
+   switched OFF, which is what Android does when the phone leaves Wi-Fi.
+   Word for word, because it is the instruction that gets the mirror back. */
+const NEW_PORT_MESSAGE = 'Wireless debugging is most likely OFF on the phone: it turns itself off when the phone leaves Wi-Fi'
+  + ' (on cellular it does not run at all) — turn Wi-Fi and Wireless debugging back on, or '
+  + MANUAL_PORT_HINT;
+/* When the scan may not run (an address outside the user's own networks):
+   the port may simply have moved, and only the phone can say where. */
+const MOVED_PORT_MESSAGE = 'Wireless debugging may be on a new port since the phone changed networks — '
+  + MANUAL_PORT_HINT;
 
 /* --- pure helpers, shared with the harness ------------------------------ */
 
@@ -619,6 +642,14 @@ function create(deps) {
   let probeTick = 0;
   let reconnectTimer = null;
   let reconnectTries = 0;
+  /* The port scan (phonescan.js): the one running now, { job, host } or null,
+     and the last scan that found nothing, { host, at, sawDown } or null, which
+     holds the automatic retries back (phonescan.scanGate). */
+  let scanJob = null;
+  let scanMemo = null;
+  /* TEST HOOK ONLY (set through _test.setScanOptions): a smaller range, a
+     shorter dial or back-off for the harness. Nothing in the app sets it. */
+  let scanOptions = {};
   let autoBusy = false;
   let stopped = false;
   /* profile 'auto', re-decided live: how many probes in a row have asked for
@@ -1184,7 +1215,8 @@ function create(deps) {
         : 'mDNS found nothing advertising Wireless debugging on this network';
       state.device.tcpipPinned = false;
       saveStore();
-      return { ok: false, reason: NEW_PORT_MESSAGE + ' — ' + why };
+      /* Not the end: connect() goes on to recoverByScan, which says the rest. */
+      return { ok: false, reason: NEW_PORT_MESSAGE + ' — ' + why, mdnsReason: why };
     }
 
     const hit = found[0];
@@ -1201,42 +1233,194 @@ function create(deps) {
       return {
         ok: false,
         reason: 'mDNS said the phone is at ' + lanSerial + ', but connecting there failed: '
-          + adbReason(again, 'no answer') + ' — ' + NEW_PORT_MESSAGE
+          + adbReason(again, 'no answer') + ' — ' + NEW_PORT_MESSAGE,
+        mdnsReason: 'mDNS pointed at ' + lanSerial + ', but connecting there failed (' + adbReason(again, 'no answer') + ')'
       };
     }
 
+    return adoptMovedPort(lanSerial, hit.host, hit.port, preferredHost, 'by mDNS');
+  }
+
+  /**
+   * adb holds the phone again at `serial` (connectHost:port), the port
+   * Wireless debugging moved to — found by mDNS or by the port scan. Take it,
+   * re-pin 5555 and reconnect on preferredHost (the configured, usually
+   * Tailscale, address) so it keeps working away from home. One path for both
+   * finders. `how` is 'by mDNS' or 'by scanning'.
+   */
+  async function adoptMovedPort(serial, connectHost, port, preferredHost, how) {
     state.device.state = 'connected';
-    state.device.serial = lanSerial;
-    state.device.port = hit.port;
+    state.device.serial = serial;
+    state.device.port = port;
     state.device.host = preferredHost;   // pinTcpip reconnects HERE, not on the LAN address
     state.device.paired = true;
     state.device.lastSeenAt = Date.now();
     reconnectTries = 0;
-    state.device.reason = 'reconnected by mDNS at ' + lanSerial + ' — pinning port 5555 again…';
+    state.device.reason = 'reconnected ' + how + ' at ' + serial + ' — pinning port 5555 again…';
     pushNow();
-    await readDeviceInfo(lanSerial);
+    await readDeviceInfo(serial);
     const pin = await pinTcpip();
     if (pin.ok) {
-      state.device.reason = 'found again by mDNS at ' + lanSerial + ' and re-pinned 5555 at '
+      state.device.reason = 'found again ' + how + ' at ' + serial + ' and re-pinned 5555 at '
         + preferredHost + ' — Wireless debugging had moved to a new port when the phone changed network';
       saveStore();
       startProbing();
       pushNow();
       return { ok: true, reason: state.device.reason };
     }
-    /* Connected, but only on this LAN address: it will change again the next
-       time the phone changes network, and it is no use away from home. */
-    state.device.host = hit.host;
+    /* Connected, but only on this port: it will change again the next time
+       the phone changes network (and a LAN address is no use away from home). */
+    state.device.host = connectHost;
     state.device.tcpipPinned = false;
-    state.device.reason = 'reconnected by mDNS at ' + lanSerial + ', but pinning 5555 failed: ' + pin.reason
-      + ' — this port changes again whenever the phone changes network, and it will not work away from home';
+    state.device.reason = 'reconnected ' + how + ' at ' + serial + ', but pinning 5555 failed: ' + pin.reason
+      + ' — this port changes again whenever the phone changes network'
+      + (connectHost !== preferredHost ? ', and it will not work away from home' : '');
     saveStore();
     startProbing();
     pushNow();
     return { ok: true, reason: state.device.reason };
   }
 
-  async function connect(arg) {
+  /** Stop a running port scan (every socket closed); its connect() then returns quietly. */
+  function cancelScan(why) {
+    if (!scanJob) return;
+    const job = scanJob.job;
+    scanJob = null;
+    try { job.cancel(why); } catch { /* already finished */ }
+  }
+
+  function clock(ms) {
+    const d = new Date(ms);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  /**
+   * One open port from the scan: is it Wireless debugging? Only adb can say.
+   * A `device` is the phone. Anything else (`unauthorized`, `offline`, a refusal)
+   * is reported in the outcome, and the entry this call made is dropped again
+   * so adb's list does not fill with dead serials. Never touches 5555: the scan
+   * does not dial it.
+   */
+  async function tryScannedPort(host, port) {
+    const serial = host + ':' + port;
+    state.device.reason = 'port ' + port + ' is open on ' + host + ' — asking adb whether it is Wireless debugging…';
+    push();
+    const res = await adb(['connect', serial], 15000);
+    const text = (String(res.out || '') + '\n' + String(res.err || '')).toLowerCase();
+    const said = text.includes('connected to') && !text.includes('cannot connect') && !text.includes('failed');
+    const word = said ? await deviceListWord(serial) : '';
+    if (word === 'device') return { ok: true, outcome: 'device', reason: '' };
+    if (said || word) { try { await adb(['disconnect', serial], 15000); } catch { /* best effort */ } }
+    if (word === 'unauthorized') {
+      return { ok: false, outcome: 'unauthorized', reason: 'Wireless debugging, but the phone has not accepted this computer — pair again in Settings → Phone' };
+    }
+    if (word) return { ok: false, outcome: word, reason: 'adb lists it as ' + word + ' (not adb, or not answering as adb)' };
+    return { ok: false, outcome: 'failed', reason: adbReason(res, 'adb could not connect') };
+  }
+
+  /** "12,000" — progress text people can read. */
+  function grouped(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+  /**
+   * mDNS found nothing. When the phone is up and on the user's own network,
+   * scan its address for Wireless debugging's new port (phonescan.js) and take
+   * it the way an mDNS hit is taken. -> { ok, reason } | { cancelled: true }.
+   * `connectRes` is the failed `adb connect`; `user` is true for Connect/Retry.
+   */
+  async function recoverByScan(host, port, firstReason, mdnsReason, connectRes, user) {
+    const scope = phonescan.scanScope(host);
+    if (!scope.ok) {
+      return { ok: false, reason: firstReason + ' — ' + MOVED_PORT_MESSAGE + ' — ' + mdnsReason + '; not scanning for it: ' + scope.reason };
+    }
+    /* Up or down? adb's own words settle "refused" (Windows: 10061); otherwise
+       dial the port ourselves. Silence means off or offline: never scanned. */
+    const said = (String(connectRes && connectRes.out || '') + ' ' + String(connectRes && connectRes.err || '')).toLowerCase();
+    let reach;
+    if (/actively refused|10061|connection refused/.test(said)) {
+      reach = { up: true, kind: 'refused', reason: host + ':' + port + ' refused the connection' };
+    } else {
+      state.device.reason = firstReason + ' — checking whether ' + host + ' answers at all…';
+      pushNow();
+      /* The reach check is short (two dials, at most ~12 s) but still a
+         wait the user can cut short: it sits in scanJob like the scan does. */
+      const probe = { cancel() { probe.cancelled = true; }, cancelled: false };
+      scanJob = { job: probe, host };
+      reach = await phonescan.probeReach(host, port, scanOptions.reach);
+      if (probe.cancelled || !scanJob || scanJob.job !== probe) return { cancelled: true };
+      scanJob = null;
+    }
+    if (!reach.up) {
+      if (scanMemo && scanMemo.host === host) scanMemo.sawDown = true;
+      return {
+        ok: false,
+        reason: firstReason + ' — ' + host + ' did not answer at all (' + reach.reason + '): the phone is off, has no signal,'
+          + ' or Tailscale is off on it — not looking for a new port until it answers'
+      };
+    }
+    const gate = phonescan.scanGate(scanMemo, { host, user, now: Date.now(), backoffMs: scanOptions.backoffMs });
+    if (!gate.ok) {
+      return {
+        ok: false,
+        reason: firstReason + ' — ' + NEW_PORT_MESSAGE + ' — the scan of ' + host + ' at ' + clock(scanMemo.at)
+          + ' found no Wireless debugging; no new scan until ' + clock(gate.until)
+          + ' unless you press Connect or the phone drops off the network and comes back'
+      };
+    }
+
+    const ports = phonescan.scanOrder(scanOptions.low, scanOptions.high, [5555, port]);
+    const head = 'looking for Wireless debugging’s new port on ' + host + ' (' + reach.reason + '; ' + mdnsReason + ')… ';
+    state.device.reason = head + '0 of ' + grouped(ports.length) + ' ports';
+    pushNow();
+    let shownAt = 0;
+    const job = phonescan.createScan(host, ports, {
+      concurrency: scanOptions.concurrency,
+      rate: scanOptions.rate,
+      dialMs: scanOptions.dialMs,
+      accept: (p) => tryScannedPort(host, p),
+      onProgress: (x) => {
+        if (!scanJob || scanJob.job !== job) return;
+        const t = Date.now();
+        if (t - shownAt < 500 && x.scanned < x.total) return;
+        shownAt = t;
+        state.device.reason = head + grouped(x.scanned) + ' of ' + grouped(x.total) + ' ports'
+          + (x.open.length ? ' — open: ' + x.open.join(', ') : '');
+        push();
+      }
+    });
+    scanJob = { job, host };
+    log('port scan of', host, 'for Wireless debugging:', ports.length, 'ports', gate.reason ? '(' + gate.reason + ')' : '');
+    const r = await job.promise;
+    if (r.why === 'cancelled' || !scanJob || scanJob.job !== job) {
+      log('port scan of', host, 'cancelled after', r.scanned, 'ports:', r.cancelReason || 'superseded');
+      return { cancelled: true };
+    }
+    scanJob = null;
+    const secs = Math.round(r.ms / 1000) + ' s';
+    const notAdb = r.tried.filter((t) => !t.ok).map((t) => 'port ' + t.port + ' ' + t.outcome + ' (' + t.reason + ')');
+    log('port scan of', host, r.why, r.scanned, 'ports in', secs, 'open:', r.open.join(',') || 'none', notAdb.join('; '));
+    if (r.why === 'found') {
+      scanMemo = null;
+      const serial = host + ':' + r.port;
+      const adopted = await adoptMovedPort(serial, host, r.port, host, 'by scanning');
+      if (notAdb.length) state.device.reason += ' (also open, not it: ' + notAdb.join('; ') + ')';
+      state.device.reason += ' — the scan took ' + secs;
+      pushNow();
+      return { ok: adopted.ok, reason: state.device.reason };
+    }
+    scanMemo = { host, at: Date.now(), sawDown: false };
+    const swept = r.why === 'tries'
+      ? 'stopped after ' + r.tried.length + ' open ports on ' + host + ' that were not Wireless debugging (' + grouped(r.scanned) + ' of ' + grouped(r.total) + ' ports scanned in ' + secs + ')'
+      : 'scanned ' + grouped(r.scanned) + ' ports on ' + host + ' in ' + secs + ': '
+        + (r.open.length ? 'open, but not Wireless debugging: ' + notAdb.join('; ') : 'none open');
+    return {
+      ok: false,
+      reason: firstReason + ' — ' + swept + ' — ' + NEW_PORT_MESSAGE
+        + ' (no new automatic scan until ' + clock(scanMemo.at + (scanOptions.backoffMs || phonescan.SCAN_BACKOFF_MS)) + ')'
+    };
+  }
+
+  async function connect(arg, opts) {
+    const user = !!(opts && opts.user);
     const blocked = requireTools();
     if (blocked) return { ok: false, reason: blocked };
     const a = arg || {};
@@ -1244,6 +1428,9 @@ function create(deps) {
     const port = clampInt(a.port, 1, 65535, state.settings.port);
     if (!host) return { ok: false, reason: 'no address — Settings → Phone' };
     stopReconnect();
+    /* A new Connect/Retry supersedes a scan still running: it is cancelled
+       (every socket closed) and this call starts again from the top. */
+    cancelScan('a new connect started');
     state.device.state = 'connecting';
     state.device.host = host;
     state.device.port = port;
@@ -1281,7 +1468,14 @@ function create(deps) {
         + adbReason(res, 'no answer — is Tailscale on, is Wireless debugging still enabled, and is this still the right port?');
       /* The Wi-Fi-change case: adbd restarted on a new random port. Ask adb's own
          mDNS discovery where it went before giving up. */
-      const recovered = await recoverByDiscovery(host, firstReason);
+      let recovered = await recoverByDiscovery(host, firstReason);
+      /* mDNS came up empty (it usually does on Windows): scan the phone's own
+         address for the new port, when the phone is up and on the user's own
+         network (recoverByScan says why when it does not). */
+      if (!recovered.ok && recovered.mdnsReason) {
+        recovered = await recoverByScan(host, port, firstReason, recovered.mdnsReason, res, user);
+        if (recovered.cancelled) return { ok: false, cancelled: true, reason: 'the search for the new port was cancelled' };
+      }
       if (recovered.ok) return recovered;
       state.device.state = 'unreachable';
       state.device.serial = null;
@@ -1321,6 +1515,7 @@ function create(deps) {
   }
 
   async function disconnect() {
+    cancelScan('disconnected');
     await stopStream('the phone was disconnected');
     stopProbing();
     stopReconnect();
@@ -1375,6 +1570,8 @@ function create(deps) {
   }
 
   async function forget() {
+    cancelScan('forgotten');
+    scanMemo = null;
     await stopStream('the phone was forgotten');
     stopProbing();
     stopReconnect();
@@ -2435,6 +2632,7 @@ function create(deps) {
    */
   async function applyEnabled() {
     if (linkOff()) {
+      cancelScan('phone link turned off');
       stopProbing();
       stopReconnect();
       await stopStream('phone link turned off');
@@ -2596,7 +2794,7 @@ function create(deps) {
       switch (name) {
         case 'install-tools': return await installTools();
         case 'pair': return await pair(arg);
-        case 'connect': return await connect(arg);
+        case 'connect': return await connect(arg, { user: true });   // Connect/Retry: may rescan at once
         case 'disconnect': return await disconnect();
         case 'pin-tcpip': return await pinTcpip();
         case 'start': return await startStream();
@@ -2757,6 +2955,7 @@ function create(deps) {
 
   async function stop() {
     stopped = true;
+    cancelScan('the browser is closing');
     stopProbing();
     stopReconnect();
     if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
@@ -2808,6 +3007,12 @@ function create(deps) {
          Nothing in the app calls this; it is how the harness asserts argv order. */
       setAdbRunner(fn) { adbRunner = typeof fn === 'function' ? fn : null; },
       setAdbPath(p) { state.tools.adbPath = p || null; },
+      /* The port scan, made small for the harness: { low, high, dialMs, rate,
+         concurrency, backoffMs, reach: { dial, dialMs, tries } }. */
+      setScanOptions(o) { scanOptions = Object.assign({}, o || {}); },
+      scanMemo: () => scanMemo,
+      scanRunning: () => !!scanJob,
+      cancelScan,
       /* Stand a fake in for the scrcpy server shell: fn(adbPath, args) -> an
          object with stdout/stderr emitters, on('error'|'close'), kill(), exitCode. */
       setServerSpawner(fn) { serverSpawner = typeof fn === 'function' ? fn : null; },
