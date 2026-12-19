@@ -9439,7 +9439,35 @@
     // not; the line under the picker repeats it in words.
     document.addEventListener('backdropchange', renderBgState);
     document.addEventListener('backdropchange', renderGlassGuard);
+    tellStorageRestore();
     wireLookSync();
+  }
+
+  /**
+   * The settings backup copy (lsmirror.js): when this start found the browser's
+   * storage wiped, the preload already put the copy back (or had none). Say so
+   * once, first in the toast queue: settings that silently went back to
+   * defaults are exactly what this copy exists to prevent.
+   */
+  function storageRestoreMessage(r) {
+    if (!r) return '';
+    var n = r.restored && r.restored.length ? r.restored.length : 0;
+    if (r.reason === 'error') return 'Could not check the settings backup copy at start: ' + (r.error || 'unknown error') + '.';
+    if (r.reason === 'no-copy') {
+      return r.usedBefore ? 'The browser\'s storage was reset and there is no backup copy of your settings, so Quartz is on default settings.' : '';
+    }
+    if (!n) return '';
+    var when = r.savedAt ? new Date(r.savedAt) : null;
+    var whenText = when && !isNaN(when.getTime()) ? ' (saved ' + when.toLocaleString() + ')' : '';
+    return 'The browser\'s storage was reset; your settings were restored from the backup copy' + whenText + '.' +
+      (r.failed && r.failed.length ? ' Could not restore: ' + r.failed.join(', ') + '.' : '');
+  }
+  function tellStorageRestore() {
+    var m = window.api && window.api.lsMirror;
+    var r = null;
+    try { r = m && typeof m.restored === 'function' ? m.restored() : null; } catch (e) { r = null; }
+    var text = storageRestoreMessage(r);
+    if (text) lookToastOnce(text);
   }
 
   /**

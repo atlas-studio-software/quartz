@@ -33,6 +33,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file:; style-src file: 'unsafe-inline'; img-src file: data: blob: https: http:; media-src file: data: blob:; font-src file: data:; connect-src file: data: blob:; frame-src file:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <!-- Sets data-theme on <html> before the stylesheets apply, so light never flashes dark. -->
   <script src="theme-boot.js"></script>
+  <!-- Keeps a copy of the chrome's settings in userData (lsmirror.js); first, so it sees every write. -->
+  <script src="lsmirror.js"></script>
   <title>Quartz</title>
   <link rel="stylesheet" href="node_modules/@xterm/xterm/css/xterm.css">
   <link rel="stylesheet" href="chrome.css">

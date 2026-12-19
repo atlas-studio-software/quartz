@@ -144,6 +144,8 @@ const TESTS = [
   { name: 'profilemove', file: 'profilemove-harness.js' },
   // session.json's writer: a refused rename (a scanner holding the file) keeps the snapshot.
   { name: 'sessionfile', file: 'sessionfile-harness.js' },
+  // The settings backup copy: a wiped localStorage comes back from storage-mirror.json at start.
+  { name: 'lsmirror', file: 'lsmirror-harness.js' },
   // How many tabs a session keeps (the count and size bounds, the notice when one bites, the read
   // side's overflow count) and the restore rule that keeps a big session lazy whatever the settings.
   { name: 'sessioncap', file: 'sessioncap-harness.js' },
@@ -386,6 +388,8 @@ const TESTS = [
   // find in page, downloads, the address bar.
   { name: 'sessions-e2e', file: 'sessions-e2e.js', e2e: true, timeout: 480 },
   { name: 'closetabs-e2e', file: 'closetabs-e2e.js', e2e: true },
+  // A wiped localStorage (Chromium's own recovery after failed commits) comes back from storage-mirror.json.
+  { name: 'lsmirror-e2e', file: 'lsmirror-e2e.js', e2e: true },
   // The same in a real Quartz at 500-1920 px with 1-80 tabs: nothing unreachable, counts true, + and drag.
   { name: 'taboverflow-e2e', file: 'taboverflow-e2e.js', e2e: true, timeout: 600 },
   { name: 'sleep-e2e', file: 'sleep-e2e.js', e2e: true },

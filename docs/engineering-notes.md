@@ -493,6 +493,21 @@ process cannot hold the window at zero tabs. A page entry carries its URL plus i
 `muted` flags, a Claude entry its `cwd`, and alongside them ride the workspaces. Chromium flushes
 localStorage lazily, so a forced kill can lose the last write to it — the file copy covers that.
 
+**Settings backup copy.** Everything else the chrome keeps in localStorage (the `settings` blob,
+theme, shortcuts, site styles, the address-bar history, zoom and a few small prefs; the list is
+`lsmirror.js` `KEYS`) shares one LevelDB with every website. Chromium's `LocalStorageImpl` counts
+failed commits and, past a small threshold, deletes that database and starts an empty one
+(`DeleteAndRecreateDatabase`, reason `kCommitErrorThresholdExceeded`); a full disk did that to a
+real profile, and the next start ran on defaults with nothing said. So the chrome sends a snapshot
+of those keys (debounced 2s, only when one changed) to main, which writes
+`storage-mirror.json` in the profile (`.tmp` then rename, via `sessionfile.js`; skipped when
+unchanged; a snapshot without `settings` never replaces a copy that has it, because that is what a
+store wiped under a running window sends). At the next start the preload, before any page script,
+sees `settings` missing and puts every missing key back, logs one line, and settings.js toasts
+that the settings were restored (or, on a used profile with no copy, that it is on defaults).
+`lsmirror-harness.js` also fails when a script reads a literal localStorage key that is neither
+kept nor named in `NOT_MIRRORED`.
+
 **Blocking.** Ghostery's `@ghostery/adblocker-electron` engine owns the webRequest hooks on
 `session.defaultSession`, so one engine filters every guest with nothing per-tab to wire up. The
 serialised engine is cached at `adblock-engine.bin`; a first run fetches a few MB of lists and is
@@ -1877,6 +1892,7 @@ one run before and one after.
 | File | What it is |
 | --- | --- |
 | `main.js` | Electron entry. Owns the single BrowserWindow, window state, acrylic, downloads, page screenshots, permissions, guest context menus, the replayed keystrokes, forwarded guest focus, the PTY IPC bridge, the blocking engine and its counters, the folder picker, `permissions.json`, the certificate-error memory, site info and site-data clearing, `session.json`, the Spotify auto-pause IPC and the guests handed to that module, the `files:` routes behind the Files tab, the music file picker and the `media:now` / `media:control` / `spotify:set-ad-duck` bridge calls, the `disable-features=HardwareMediaKeyHandling` switch that keeps idle music out of the Windows media session, the `embed:` routes behind native app tabs and the `embed:gone` push, and the guards under Security notes (the webview attach hook, the `file:` navigation block, the download and reveal allowlists). |
+| `lsmirror.js` / `lsmirror-main.js` | The settings backup copy: the kept localStorage keys, the snapshot check, the start-up restore rule (run by `preload.js`) and the chrome's write hook (`lsmirror.js`, loaded first by `index.html`); main's IPC (`lsmirror:write` / `lsmirror:read` / `lsmirror:restored`) and the atomic `storage-mirror.json` writer (`lsmirror-main.js`). |
 | `preload.js` | The `window.api` contextBridge surface: shortcuts, open-url, pty (start / programs / withSkipPermissions), downloads, paths, versions, `adblock`, `site` (info / setPermission / resetPermissions / clearData / onPermissionsChanged), `capture` (tab / show), `onGuestFocus`, `app` (pickFolder / dirExists), `session`, `autopause` (status / setEnabled / setConfig / doctor / onStatus), `spotify` (setAdDuck), `stats` (subscribe / unsubscribe / onSample / procIcons), `stocks` (describe / setKey / setEnabled / setSymbols — describe answers a mask, and nothing here ever returns the key), `apps` (list / launch / focus / refresh), `files` (list / places / open / reveal / icons / copyPath), `music` (chooseFiles), `media` (now / control), `embed` (find / attach / open / layout / detach / close / list / onGone), `background` (chooseVideo / clearVideo), `phone` (describe / command / onUpdate / onOpenSettings). |
 | `app.js` | The chrome: tab strip, webview lifecycle, omnibox, navigation, theme, Claude tabs, split view (pages and chambers alike), the "Claude needs you" mark and its notification, `askClaude()` and the three prompts it composes (link, screenshot, article), the history-page push and its `console-message` bridge, the new-tab background push and the re-push of theme, settings, background and recents on every `dom-ready`, the Files tab and its `files:` console channel, `openAppTab()` and `openTerminalTab()` with the app flag they persist and the DRM note bar, the idle-music presence signals and the now-playing poll behind music.js, the watch that freezes the board under panes and off window focus, `claudeStartArgs()` and the resume entry points, session save/restore, tab menu, crash cards. |
 | `shortcuts.js` | The one binding table: every rebindable action with its group and default, the combo grammar, the `localStorage['shortcuts']` overrides, and `bindings()` / `actionFor()` / `set()` / `conflict()` / `resetAll()`. Loaded before app.js, which pushes its map to main; main.js keeps a hand copy of the grammar that has to move with it. |

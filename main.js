@@ -72,6 +72,7 @@ const quartzLog = require('./log');
 const tabSleepMain = require('./tabsleep-main');
 /** @type {ReturnType<typeof quartzLog.install> | null} */
 let qlog = null;
+let lsMirror = null; // lsmirror-main.js, installed in whenReady
 // The window that stops drawing until it is moved (freezewatch.js): nudges after a
 // wake, a watch while the page reports hidden, freeze.log. Installed in whenReady.
 const freezeWatchMod = require('./freezewatch');
@@ -1636,6 +1637,20 @@ app.whenReady().then(async () => {
   // after it is registered, and the chrome's own document is one of them.
   spell.start();
   drm.start(); // the DRM page watcher: a session preload too, so also before the window
+  // The settings backup copy (lsmirror-main.js): before the window, because the chrome's
+  // preload asks for it (sync) at its first line when the store came up wiped.
+  try {
+    lsMirror = require('./lsmirror-main').install({
+      ipcMain, isChromeSender, userData: app.getPath('userData'),
+      logLine: (line) => { if (qlog) qlog.log.line(line); else console.log('[lsmirror] ' + line); },
+    });
+  } catch (err) {
+    lsMirror = null;
+    const why = String((err && err.message) || err).replace(/\s+/g, ' ').slice(0, 200);
+    if (qlog) qlog.log.line('The settings backup copy did not start: ' + why + '.');
+    // The preload's sync read must still get an answer, or the window would wait on it.
+    try { ipcMain.on('lsmirror:read', (event) => { event.returnValue = { copy: null, usedBefore: false }; }); } catch { /* already registered */ }
+  }
   lookSync = lookSyncMain.install({
     app, ipcMain, send, liveWin, isChromeSender, nativeTheme,
     screen: require('electron').screen, powerMonitor: require('electron').powerMonitor,
@@ -6301,6 +6316,8 @@ app.on('before-quit', (event) => {
   // left to protect, and a snapshot that never reached disk is a lost session.
   // (app:restart goes through app.quit(), so a restart lands here too.)
   flushSessionSync();
+  // The settings backup copy: a snapshot still being written goes to disk now.
+  if (lsMirror) lsMirror.flushSync();
   // A word added from the menu a moment ago must not be lost to the quit.
   try { spell.flush(); } catch { /* best effort */ }
   killAll();

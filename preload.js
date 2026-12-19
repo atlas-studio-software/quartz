@@ -124,6 +124,30 @@ ipcRenderer.invoke('toprow:config').then((cfg) => {
   else report();
 })();
 
+// The settings backup copy (lsmirror.js, lsmirror-main.js). This runs before any page script:
+// when Chromium wiped the chrome's localStorage (it deletes the whole store after repeated
+// failed writes, e.g. on a full disk), the copy main keeps in userData is put back here, so
+// theme-boot.js and settings.js load the user's own settings, not defaults. A normal start
+// costs one getItem. settings.js tells the user what happened (api.lsMirror.restored()).
+const lsMirrorStart = (() => {
+  try {
+    if (location.protocol !== 'file:') return null;
+    const core = require('./lsmirror.js');
+    let usedBefore = false;
+    const r = core.restoreInto(window.localStorage, () => {
+      const answer = ipcRenderer.sendSync('lsmirror:read');
+      usedBefore = !!(answer && answer.usedBefore);
+      return answer && answer.copy;
+    });
+    if (r.reason !== 'missing' && r.reason !== 'empty' && r.reason !== 'no-copy') return null;
+    const out = { restored: r.restored, failed: r.failed, savedAt: r.savedAt, reason: r.reason, usedBefore };
+    try { ipcRenderer.send('lsmirror:restored', out); } catch (_) { /* main going */ }
+    return out;
+  } catch (err) {
+    return { restored: [], failed: [], savedAt: '', reason: 'error', usedBefore: false, error: String((err && err.message) || err) };
+  }
+})();
+
 contextBridge.exposeInMainWorld('api', {
   homeDir: HOME_DIR,
   // Shortcuts the main process caught on our behalf because focus was inside a
@@ -497,6 +521,14 @@ contextBridge.exposeInMainWorld('api', {
   session: {
     write: (snapshot) => ipcRenderer.send('session:write', { snapshot }),
     read: () => ipcRenderer.invoke('session:read')
+  },
+  // The settings backup copy (lsmirror.js). write() sends a snapshot of the chrome's listed
+  // localStorage keys; main checks it, skips it when unchanged and writes it atomically.
+  // restored() is what this start's check found: null on a normal start, else
+  // { restored: [keys], failed, savedAt, reason: 'missing' | 'empty' | 'no-copy' | 'error', usedBefore }.
+  lsMirror: {
+    write: (keys) => { try { ipcRenderer.send('lsmirror:write', keys); } catch (_) { /* main going */ } },
+    restored: () => (lsMirrorStart ? JSON.parse(JSON.stringify(lsMirrorStart)) : null)
   },
   // Key bindings live in the renderer (shortcuts.js). A key pressed inside a
   // guest page is matched by main, so main needs the same map: it is mirrored
