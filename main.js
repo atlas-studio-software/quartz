@@ -189,6 +189,18 @@ function chromeOnlyUserAgent() {
   );
 }
 
+/*
+ * The unedited User-Agent, naming this app and Electron, kept for Google's sign-in hosts alone: Google refuses
+ * a browser that claims to be Chrome and is not ("This browser or app may not be secure"). clienthints.js has
+ * the reason; installClientHintFix() sends it. Read before the fallback is replaced on the next statement.
+ */
+const OWN_USER_AGENT = (() => {
+  const stock = String(app.userAgentFallback || '');
+  if (/\sElectron\/\S+/.test(stock)) return stock;
+  console.error('[ua] no User-Agent naming Electron to send to Google sign-in; it may refuse this browser. stock=' + stock);
+  return '';
+})();
+
 app.userAgentFallback = chromeOnlyUserAgent();
 
 /**
@@ -2968,6 +2980,9 @@ const { safeHost } = require('./safehost');
  * "Google Chrome" in it, sent while the page read a different one, was itself
  * the mismatch bot checks look for.
  *
+ * Google's sign-in hosts are the exception: they get OWN_USER_AGENT, because
+ * they refuse a browser that says Chrome and is not (clienthints.js).
+ *
  * Electron allows ONE listener per webRequest event per session, and the
  * Ghostery adapter already owns onBeforeRequest and onHeadersReceived (see the
  * ad-blocking section). onBeforeSendHeaders is free and nothing else in the app
@@ -2990,7 +3005,8 @@ function installClientHintFix(sess) {
       try {
         // The client hints say what navigator.userAgentData says (clienthints.js): a header changes only
         // where it names Electron. A hand-made Chrome brand list here once disagreed with the page's own.
-        ClientHints.rewrite(requestHeaders, app.userAgentFallback);
+        // Google's sign-in hosts get this app's own User-Agent instead.
+        ClientHints.apply(details && details.url, requestHeaders, { own: OWN_USER_AGENT, chromeOnly: app.userAgentFallback });
         const embedRef = WatchPreview ? WatchPreview.embedReferer(details) : '';
         if (embedRef) requestHeaders.Referer = embedRef;
         // Only a results-page picture from imgs.search.brave.com changes; never throws.

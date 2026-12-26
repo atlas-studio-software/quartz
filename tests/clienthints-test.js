@@ -4,7 +4,10 @@
 //     brands as "Not?A_Brand" 24 and "Chromium" 152, which nothing in Quartz changes);
 //   - a brand entry naming Electron is taken out of both lists, and nothing else;
 //   - a User-Agent naming Electron becomes the app's Chrome-only one; any other header naming Electron is dropped;
-//   - main.js sends every request through rewrite() and no longer writes a brand list of its own.
+//   - Google's sign-in hosts, and only those, get the app's own User-Agent (naming the app and Electron): Google
+//     refuses a browser that says Chrome and is not ("This browser or app may not be secure");
+//   - main.js sends every request through apply() and no longer writes a brand list of its own. The hook itself is
+//     taken out of main.js and run against a fake session, so a wrong wiring fails here too.
 //   node tests/clienthints-test.js     -> "clienthints: N passed, M failed"
 'use strict';
 const fs = require('fs');
@@ -43,7 +46,36 @@ if (CH) {
 
 const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
 check(/const ClientHints = require\('\.\/clienthints'\);/.test(main), 'main.js loads clienthints.js');
-check(/ClientHints\.rewrite\(requestHeaders, app\.userAgentFallback\)/.test(main), 'main.js sends every request through ClientHints.rewrite');
+
+/* What a request to url really carries: main.js's own hook, run with a fake session and the two User-Agents. */
+const OWN = UA.replace(' Chrome/', ' Quartz/0.1.3 Chrome/').replace(' Safari', ' Electron/44.9.3 Safari');
+const at = main.indexOf('function installClientHintFix(sess) {');
+const hookSrc = at < 0 ? '' : main.slice(at, main.indexOf('\n}\n', at) + 2);
+let listener = null;
+try {
+  // eslint-disable-next-line no-new-func
+  new Function('ClientHints', 'WatchPreview', 'ImgCache', 'isBundledPageUrl', 'safeHost', 'app', 'OWN_USER_AGENT', 'sess',
+    'let clientHintsFixed = false;\n' + hookSrc + '\ninstallClientHintFix(sess);')(
+    CH, null, { noStoreHeaders: (d, h) => h }, () => false, () => 'host', { userAgentFallback: UA }, OWN,
+    { webRequest: { onBeforeSendHeaders: (f, cb) => { listener = cb; } } });
+} catch (e) { check(false, 'the hook in main.js runs', e.message); }
+const sent = (url) => { let out = null; if (listener) listener({ url, requestHeaders: { 'User-Agent': UA, 'sec-ch-ua': CHROMIUM, Accept: '*/*' } }, (r) => { out = r.requestHeaders; }); return out || {}; };
+
+for (const url of ['https://accounts.google.com/', 'https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fmail.google.com', 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x', 'https://accounts.youtube.com/accounts/SetSID']) {
+  const h = sent(url);
+  check(h['User-Agent'] === OWN, 'Google sign-in gets the app\'s own User-Agent: ' + url.slice(0, 48), h['User-Agent']);
+  check(h['sec-ch-ua'] === CHROMIUM && h.Accept === '*/*', '... and nothing else changes: ' + url.slice(0, 48), h);
+}
+for (const url of ['https://www.google.com/', 'https://mail.google.com/', 'https://www.youtube.com/', 'https://x.com/i/flow/login', 'https://www.twitch.tv/login', 'http://accounts.google.com/',
+  'https://accounts.google.com.evil.example/', 'https://accounts.google.community/', 'https://accounts.example/?u=https://accounts.google.com/', 'https://accounts.google.com@evil.example/', 'not a url', '']) {
+  check(sent(url)['User-Agent'] === UA, 'any other address keeps the Chrome-only User-Agent: ' + (url || '(empty)'), sent(url)['User-Agent']);
+}
+if (CH && CH.apply) {
+  check(CH.apply('https://accounts.google.com/', { 'User-Agent': UA }, { own: '', chromeOnly: UA })['User-Agent'] === UA, 'with no own User-Agent to send, Google gets the Chrome-only one, never an empty one');
+  check(!('User-Agent' in CH.apply('https://accounts.google.com/', { Accept: '*/*' }, { own: OWN, chromeOnly: UA })), 'a request that carries no User-Agent is not given one');
+}
+const ownAt = main.indexOf('const OWN_USER_AGENT = ');
+check(ownAt > 0 && ownAt < main.indexOf('\napp.userAgentFallback = chromeOnlyUserAgent();'), 'main.js reads its own User-Agent before the Chrome-only one replaces it');
 check(!/"Google Chrome";v="/.test(main), 'main.js writes no brand list of its own');
 check(!/delete requestHeaders\[key\];\n\s+continue;/.test(main), 'main.js no longer deletes Sec-CH-UA-Full-Version-List outright');
 

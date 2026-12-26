@@ -181,7 +181,7 @@ const TESTS = [
   // A Home picture box that leaves part of the page bare: the islands take the page's own cover, say why,
   // and write one rate-limited, numbers-only quartz.log line (frost.js healed, app.js, log.js).
   { name: 'frost-heal', file: 'tests/frost-heal-test.js' },
-  // The client hints on the wire equal navigator.userAgentData's brands (clienthints.js): only Electron is taken out.
+  // The client hints on the wire equal navigator.userAgentData's brands (clienthints.js): only Electron is taken out. Google's sign-in hosts get the app's own User-Agent.
   { name: 'clienthints', file: 'tests/clienthints-test.js' },
   // F12 / Ctrl+Shift+I with the chrome focused opens the active tab's devtools (devtools-tab.js), and says why when it can't.
   { name: 'devtools-tab', file: 'tests/devtools-tab-test.js' },

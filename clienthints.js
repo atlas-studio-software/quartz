@@ -16,10 +16,33 @@
  * naming Electron is replaced with the app's Chrome-only one, as before). Everything else goes out exactly as
  * Chromium wrote it.
  *
- * Pure (no Electron): main.js calls rewrite() from its one onBeforeSendHeaders hook; tests/clienthints-test.js.
+ * GOOGLE'S SIGN-IN IS THE ONE EXCEPTION. A User-Agent that says plain Chrome is a claim Google's sign-in page checks
+ * against the rest of the browser, and an Electron browser fails that check: after the email step it answers
+ * "Couldn't sign you in. This browser or app may not be secure." So on Google's sign-in hosts, and nowhere else,
+ * requests carry the app's OWN User-Agent, which names both the app and Electron (presentAsSelf()). That claims
+ * less, not more, and Chromium's hints go out exactly as written.
+ *
+ * Pure (no Electron): main.js calls apply() from its one onBeforeSendHeaders hook; tests/clienthints-test.js.
  */
 
 const BRAND_LISTS = new Set(['sec-ch-ua', 'sec-ch-ua-full-version-list']);
+
+/** The hosts that run Google's sign-in page. Exact names: never a suffix match a look-alike host could meet. */
+const GOOGLE_SIGN_IN_HOSTS = new Set(['accounts.google.com', 'accounts.youtube.com']);
+
+/** Is this request going to Google's sign-in, over https? Runs on every request, so the cheap test comes first. */
+function isGoogleSignIn(url) {
+  const s = String(url || '');
+  if (!s.startsWith('https://accounts.')) return false;
+  try { return GOOGLE_SIGN_IN_HOSTS.has(new URL(s).hostname); } catch (err) { return false; }
+}
+
+/** Put the app's own User-Agent on a request that carries one; every other header is left as Chromium wrote it. */
+function presentAsSelf(headers, ownUserAgent) {
+  const h = headers || {};
+  for (const key of Object.keys(h)) if (key.toLowerCase() === 'user-agent') h[key] = ownUserAgent;
+  return h;
+}
 
 /** A structured-field brand list ("A";v="1", "B";v="2") without the entries that name Electron. */
 function dropElectronBrands(value) {
@@ -52,4 +75,14 @@ function rewrite(headers, userAgent) {
   return h;
 }
 
-module.exports = { rewrite, dropElectronBrands };
+/**
+ * The one entry point: what this request says about the browser. `ids.own` is the app's unedited User-Agent and
+ * `ids.chromeOnly` the one every other site gets. With no usable `own` the Chrome-only one is sent everywhere
+ * (main.js logs that at startup).
+ */
+function apply(url, headers, ids) {
+  if (ids.own && isGoogleSignIn(url)) return presentAsSelf(headers, ids.own);
+  return rewrite(headers, ids.chromeOnly);
+}
+
+module.exports = { apply, rewrite, dropElectronBrands, isGoogleSignIn, presentAsSelf };
