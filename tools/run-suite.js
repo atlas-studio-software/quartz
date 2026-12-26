@@ -184,6 +184,8 @@ const TESTS = [
   // The client hints on the wire equal navigator.userAgentData's brands (clienthints.js): only Electron is taken out.
   // Google's sign-in pages get the app's own User-Agent, in the header and in navigator.userAgent alike.
   { name: 'clienthints', file: 'tests/clienthints-test.js' },
+  // The hand-run sign-in probe (tools/signin-probe): its verdicts and whole runs, against a pretend Quartz.
+  { name: 'signin-probe', file: 'tests/signin-probe-test.js' },
   // F12 / Ctrl+Shift+I with the chrome focused opens the active tab's devtools (devtools-tab.js), and says why when it can't.
   { name: 'devtools-tab', file: 'tests/devtools-tab-test.js' },
   // No ad-block scriptlets on chatgpt.com or on a site the user allowlisted (main.js SCRIPTLET_FREE_HOSTS).
