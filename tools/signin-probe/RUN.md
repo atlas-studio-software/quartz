@@ -42,6 +42,11 @@ Modrinth, off-screen and muted, with made-up names on throwaway profiles.
 Send back everything it printed and the `..\out` folder (one screenshot per try, `results.json`). Judge it by
 the `VERDICT` lines and the last line, which starts with `signin-probe:`, not by the exit code.
 
+On Modrinth, `CAPTCHA` is the expected answer: its Cloudflare box wants a person, so the probe types nothing
+and never clicks it. `requests` in `results.json` lists every request to the site's own hosts with the page
+that asked and the User-Agent sent. Plain Chrome is right for iframes and workers there, and for what they
+fetch; a fetch from the sign-in page itself should name Quartz.
+
 | Google verdict | Meaning |
 | --- | --- |
 | `SUPPORTED` | Refused without the fix, past the email step with it. |

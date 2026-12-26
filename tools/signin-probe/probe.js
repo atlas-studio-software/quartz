@@ -29,7 +29,9 @@
  * "Sign in with Google" popup other sites open.
  *
  * Twitch and Modrinth get one try a side. The fix does not touch them, so they are there to show whether
- * they refuse Quartz at all, in the page's own words.
+ * they refuse Quartz at all, in the page's own words. Modrinth's form has a Cloudflare CAPTCHA: nothing is
+ * typed unless it has cleared by itself. A try that ends in an error or an unclear page still reports the
+ * page's text, the boxes and frames on it, whether it was blank, and a screenshot.
  *
  * WHAT IT LEAVES ALONE. The user's profile, the running Quartz, and the ports Quartz uses. A folder that
  * is not a linked worktree is refused, because the running copy lives in the main clone. The window is

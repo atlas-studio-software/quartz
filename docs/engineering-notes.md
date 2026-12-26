@@ -1695,11 +1695,18 @@ Google's sign-in is the exception. A page open on `accounts.google.com` or `acco
 opening the page and of what its own top frame then asks those two hosts for (`isSignInPage`), and in
 `navigator.userAgent` and `appVersion` (`signin-ua-preload.js`, a session preload). The client hints
 do not change. Other Electron browsers report that Google refuses the Chrome-only claim with "This
-browser or app may not be secure" and accepts the honest one. Quartz's own before and after is what
-`tools/signin-probe` measures.
+browser or app may not be secure" and accepts the honest one. `tools/signin-probe` compared the two in
+Quartz on the real page on 2026-12-25: refused 2 tries of 2 without this, past the email step 2 of 2
+with it. A finished sign-in needs a real account and was not part of that.
 
-The Chrome-only string stays, in header and script alike, for a Google frame inside another page (a
-preload runs in top frames only) and for workers. When the page script can't be set up, the header
+The Chrome-only string stays, in header and script alike, for every frame inside a page, Google's own
+frames inside its sign-in page included, and for workers: a preload runs in top frames only, and a
+header that disagreed with its page's script would be worse than either. So a log of one sign-in shows
+both strings going to `accounts.google.com`. In that run only the page's own document request carried
+the unedited one; its iframe and fetch requests were all Chrome-only. The log did not say which frame
+made the fetches, so that a fetch from the top frame carries the unedited string is covered by
+`tests/clienthints-test.js` but not yet seen on the real page. The probe now records it
+(`requests` in its `results.json`). When the page script can't be set up, the header
 still goes out and the window says once that Google may refuse Quartz, with the reason.
 
 ### Electron and Chromium updates
