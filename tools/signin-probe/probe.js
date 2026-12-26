@@ -122,9 +122,12 @@ function verdict(site, all) {
   return { code: 'SUPPORTED', line: 'SUPPORTED: refused without the fix, past the email step with it. Only the User-Agent differs.' + few + counts };
 }
 
+/** An address without its query or fragment. */
+const bare = (u) => String(u || '').replace(/[?#].*$/, '').slice(0, 160);
 /**
  * The User-Agent and client hints really sent, from Chromium's own net log. One event a line; the last
- * line may be cut short, so a line that does not parse is skipped. Only host, kind and those headers are kept.
+ * line may be cut short, so a line that does not parse is skipped. Kept: host, path, kind, those headers and the
+ * page that asked (Referer), both addresses without their query.
  */
 function readNetLog(text, hosts) {
   const out = [];
@@ -139,12 +142,13 @@ function readNetLog(text, hosts) {
     for (const x of list) { const m = /^(:?[^:]+):\s*(.*)$/.exec(String(x)); if (m) h[m[1].toLowerCase()] = m[2]; }
     const host = String(h[':authority'] || h.host || '').toLowerCase().replace(/:443$/, '');
     if (!hosts.includes(host) || h['user-agent'] === undefined) continue;
-    out.push({ host, dest: h['sec-fetch-dest'] || '', ua: h['user-agent'], hints: h['sec-ch-ua'] || '' });
+    out.push({ host, path: bare(h[':path'] || (/^\S+ (\S+) HTTP\//.exec(String(e.params.line || '')) || [])[1]), dest: h['sec-fetch-dest'] || '', from: bare(h.referer), ua: h['user-agent'], hints: h['sec-ch-ua'] || '' });
   }
   return out;
 }
 
 /* ---- in the page ------------------------------------------------------------------------------- */
+const CAPTCHA_FRAME = /captcha|arkoselabs|funcaptcha|challenges\.cloudflare/i;
 /** One look at the page. Reads only; a CAPTCHA is only noticed, never touched. */
 const PAGE_STATE = `(() => {
   const seen = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); if (r.width < 20 || r.height < 10) return false; const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05; };
@@ -153,12 +157,21 @@ const PAGE_STATE = `(() => {
   return {
     host: location.host, path: location.pathname, flow: new URLSearchParams(location.search).get('flowName') || '',
     text: document.body ? document.body.innerText : '',
-    captcha: any('#captchaimg') || frames.some((s) => /captcha|arkoselabs|funcaptcha|challenges\\.cloudflare/i.test(s)),
+    captcha: any('#captchaimg') || frames.some((s) => ${CAPTCHA_FRAME}.test(s)),
     email: any('#identifierId, input[name="identifier"], input[type="email"]'),
     password: any('input[type="password"]:not([name="hiddenPassword"]):not([aria-hidden="true"])'),   // Google's email page keeps a hidden one
     webdriver: navigator.webdriver === true, ua: navigator.userAgent,
     brands: navigator.userAgentData ? navigator.userAgentData.brands.map((b) => b.brand + ' ' + b.version).join(', ') : '',
   };
+})()`;
+/** What is on a page that gave no answer: its title, its boxes (never what is in them), its frames, and whether it is blank. */
+const PAGE_SEEN = `(() => {
+  const seen = (e) => { const r = e.getBoundingClientRect(); if (r.width < 4 || r.height < 4) return false; const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none'; };
+  const on = (q) => [...document.querySelectorAll(q)].filter(seen);
+  const boxes = on('input, textarea').slice(0, 8).map((e) => '<' + [e.type || 'text', e.id && '#' + e.id, e.name && 'name=' + e.name].filter(Boolean).join(' ') + '>');
+  const frames = on('iframe').slice(0, 5).map((e) => { try { return new URL(e.src).host || 'no address'; } catch (x) { return 'no address'; } });
+  const text = document.body ? document.body.innerText.trim() : '';
+  return { title: String(document.title || ''), boxes, frames, text: text.length, blank: !text && !boxes.length && !frames.length && !on('button, img, svg, canvas, video').length };
 })()`;
 /** Marks the first visible match of a selector list and gives its middle, or null. */
 const findBox = (selectors) => `(() => {
@@ -355,6 +368,24 @@ const PLAN = {
   twitch: { url: 'https://www.twitch.tv/login', user: ['#login-username', 'input[autocomplete="username"]'], pass: ['#password-input', 'input[type="password"]'] },
   modrinth: { url: 'https://modrinth.com/auth/sign-in', user: ['#email', 'input[autocomplete="username"]', 'input[type="email"]'], pass: ['#password', 'input[type="password"]'] },
 };
+/**
+ * Is a CAPTCHA box on show that PAGE_STATE can't see? Cloudflare puts its box in a closed shadow root, which no script in
+ * the page can look into; DevTools' own view of the document goes through it. Reads only.
+ */
+async function hiddenCaptcha(g) {
+  const { root } = await g.send('DOM.getDocument', { depth: -1, pierce: true });
+  const todo = [root];
+  while (todo.length) {
+    const n = todo.pop();
+    const at = {}; for (let i = 0; i + 1 < (n.attributes || []).length; i += 2) at[n.attributes[i]] = n.attributes[i + 1];
+    if (/\bgrecaptcha-badge\b/.test(at.class || '')) continue;
+    if (n.nodeName === 'IFRAME' && CAPTCHA_FRAME.test(at.src || '')) {
+      try { const { model } = await g.send('DOM.getBoxModel', { backendNodeId: n.backendNodeId }); if (model.width >= 20 && model.height >= 10) return true; } catch (e) { /* not laid out, so not on show */ }
+    }
+    todo.push(...(n.children || []), ...(n.shadowRoots || []), ...(n.contentDocument ? [n.contentDocument] : []));
+  }
+  return false;
+}
 /** Modrinth's sign-in form carries a CAPTCHA that can clear by itself. True once it has: nothing here ever clicks it. */
 const CAPTCHA_CLEARED = `[...document.querySelectorAll('[name="h-captcha-response"], [name="cf-turnstile-response"], [name="g-recaptcha-response"]')].some((e) => String(e.value).length > 0)`;
 
@@ -362,17 +393,24 @@ const CAPTCHA_CLEARED = `[...document.querySelectorAll('[name="h-captcha-respons
 async function attempt(ctx, run, r) {
   const plan = PLAN[r.site];
   const g = await openTab(ctx, run, plan.url);
-  const look = () => g.ev(PAGE_STATE);
+  const look = async () => { const v = await g.ev(PAGE_STATE); if (!v.captcha && r.site !== 'google') v.captcha = await hiddenCaptcha(g); return v; };
   let s = null, sent = null;   // sent: the page's text just before the form went out
   const settle = async (outcome, note) => {
     await ctx.m.sleep(1200);
     try { s = await look(); } catch (e) { /* keep the last look */ }
     // The answer is what the page ends on: a refusal that arrives a moment later wins.
     const late = outcome !== 'refused' && s && classify(r.site, s, sent) === 'refused';
-    r.outcome = late ? 'refused' : outcome; r.note = late ? 'the refusal came after another answer' : note || '';
+    r.outcome = late ? 'refused' : outcome; r.note = late ? 'the refusal came after another answer' + (outcome === 'error' ? ': ' + note : '') : note || '';
     if (s) {
       const fresh = r.site === 'google' ? '' : newLines(sent, s.text);
       Object.assign(r, { words: oneLine(fresh || s.text), final: s.host + s.path, flow: s.flow, pageUa: s.ua, brands: s.brands, webdriver: s.webdriver });
+    }
+    if (r.outcome === 'error' || r.outcome === 'unclear') {
+      try {
+        const p = await g.ev(PAGE_SEEN);
+        r.saw = p.blank ? 'a blank page' : (p.text ? p.text + ' characters of text' : 'no text, but not a blank page') + ', boxes: ' + (p.boxes.join(' ') || 'none') + ', frames: ' + (p.frames.join(' ') || 'none');
+        if (p.title) r.saw += ', title "' + oneLine(p.title, 80) + '"';
+      } catch (e) { r.saw = 'could not be read (' + oneLine(e.message, 80) + ')'; }
     }
     try {
       const shot = await g.send('Page.captureScreenshot', { format: 'png' });
@@ -380,21 +418,29 @@ async function attempt(ctx, run, r) {
       fs.writeFileSync(r.shot, Buffer.from(shot.data, 'base64'));
     } catch (e) { r.shot = 'none (' + oneLine(e.message, 80) + ')'; }
   };
-  const ready = await until(ctx, run, async () => { s = await look(); return classify(r.site, s, null) || (await g.ev(findBox(plan.user)) ? 'form' : null); }, 30000);
-  if (ready !== 'form') { await settle(ready || 'unclear', ready ? 'answered before anything was typed' : 'no sign-in form in 30 s'); return; }
-  await ctx.m.sleep(rnd(2500, 4000));
-  if (r.site === 'modrinth') {
-    let without = 0;   // the CAPTCHA comes in late: none seen for 8 s counts as none
-    const cleared = await until(ctx, run, async () => { s = await look(); if (!s.captcha && ++without > 16) return true; return g.ev(CAPTCHA_CLEARED); }, 25000);
-    if (!cleared) { await settle('captcha', 'the form is there, but its CAPTCHA wants a person, so nothing was sent'); return; }
+  try { await steps(); } catch (e) {
+    if (e instanceof Stop || ctx.stopped || run.gone) throw e;
+    await settle('error', oneLine(e.message, 160) + (sent === null ? ', so the form was not sent' : ''));
   }
-  await fill(ctx, g, plan.user, madeUp() + (r.site === 'twitch' ? '' : r.site === 'google' ? '@gmail.com' : '@example.com'));
-  if (plan.pass) await fill(ctx, g, plan.pass, madeUp() + 'X9');
-  s = await look(); sent = s.text;
-  await ctx.m.sleep(rnd(500, 900));
-  await enter(g);
-  const answer = await until(ctx, run, async () => { s = await look(); return classify(r.site, s, sent); }, 35000);
-  await settle(answer || 'unclear', answer ? '' : 'the page said nothing this probe knows in 35 s');
+
+  async function steps() {
+    const ready = await until(ctx, run, async () => { s = await look(); return classify(r.site, s, null) || (await g.ev(findBox(plan.user)) ? 'form' : null); }, 30000);
+    if (ready !== 'form') { await settle(ready || 'unclear', ready ? 'answered before anything was typed' : 'no sign-in form in 30 s'); return; }
+    await ctx.m.sleep(rnd(2500, 4000));
+    if (r.site === 'modrinth') {
+      // Only a CAPTCHA that has cleared by itself lets it go on. Not seeing one is no leave to type: it was once missed that way.
+      let box = false;
+      const cleared = await until(ctx, run, async () => { s = await look(); box = box || s.captcha; return g.ev(CAPTCHA_CLEARED); }, 25000);
+      if (!cleared) { await settle('captcha', box ? 'the form is there, but its CAPTCHA wants a person, so nothing was typed or sent' : 'the form is there, but its CAPTCHA was neither seen nor cleared in 25 s, so nothing was typed or sent'); return; }
+    }
+    await fill(ctx, g, plan.user, madeUp() + (r.site === 'twitch' ? '' : r.site === 'google' ? '@gmail.com' : '@example.com'));
+    if (plan.pass) await fill(ctx, g, plan.pass, madeUp() + 'X9');
+    s = await look(); sent = s.text;
+    await ctx.m.sleep(rnd(500, 900));
+    await enter(g);
+    const answer = await until(ctx, run, async () => { s = await look(); return classify(r.site, s, sent); }, 35000);
+    await settle(answer || 'unclear', answer ? '' : 'the page said nothing this probe knows in 35 s');
+  }
 }
 
 /** Ends what launch() started: asks the window to close, then by PID. Never by name, never a tree. */
@@ -435,10 +481,13 @@ function addSent(r, netText) {
   r.sentUa = doc ? doc.ua : '';
   r.sentHints = doc ? doc.hints : '';
   // Every kind of request to the site's host(s), each named once: "document: own, empty: own, iframe: chrome-only".
+  // For results.json: which page asked for what. A frame inside the sign-in page and a worker send plain Chrome on purpose
+  // (clienthints.js); a request the sign-in page's own top frame made must not.
+  r.requests = all.map((x) => ({ to: x.host + x.path, dest: x.dest || 'other', from: x.from || 'not said', ua: uaKind(x.ua) }));
   r.sentAll = [...new Set(all.map((x) => (x.dest || 'other') + ': ' + uaKind(x.ua)))].sort().join(', ');
 }
 function resultLine(r) {
-  return ['RESULT ' + r.site + ' ' + r.side + ' try ' + r.n, String(r.outcome).toUpperCase() + (r.note ? ' (' + r.note + ')' : ''), 'page says: "' + (r.words || '') + '"',
+  return ['RESULT ' + r.site + ' ' + r.side + ' try ' + r.n, String(r.outcome).toUpperCase() + (r.note ? ' (' + r.note + ')' : ''), r.words === undefined ? 'page text: not read' : r.words ? 'page says: "' + r.words + '"' : 'page says: nothing, it has no text', ...(r.saw ? ['the page shows: ' + r.saw] : []),
     'ended on: ' + (r.final || 'unknown') + (r.flow ? ' [' + r.flow + ']' : ''), 'UA sent: ' + UA_WORDS[uaKind(r.sentUa)] + (r.sentUa ? ' <' + r.sentUa + '>' : ''),
     'all requests there: ' + (r.sentAll || 'not seen'), 'UA the page reads: ' + UA_WORDS[uaKind(r.pageUa)], 'hints: ' + (r.sentHints || 'not seen'), 'webdriver: ' + (r.webdriver === undefined ? 'not seen' : r.webdriver), 'screenshot: ' + (r.shot || 'none')].join(' | ');
 }

@@ -80,18 +80,19 @@ const TEXT = {
 }
 
 /* ---- the User-Agent really sent ---- */
-const event = (host, dest, ua) => JSON.stringify({ params: { headers: [':method: GET', ':authority: ' + host, ':path: /', 'sec-ch-ua: "Chromium";v="152"', 'user-agent: ' + ua, 'sec-fetch-dest: ' + dest] }, phase: 0, source: { id: 7, type: 9 }, time: '1', type: 200 });
+const event = (host, dest, ua) => JSON.stringify({ params: { headers: [':method: GET', ':authority: ' + host, ':path: /a/b?secret=1', 'referer: https://accounts.google.com/v3/signin/identifier?x=1', 'sec-ch-ua: "Chromium";v="152"', 'user-agent: ' + ua, 'sec-fetch-dest: ' + dest] }, phase: 0, source: { id: 7, type: 9 }, time: '1', type: 200 });
 {
   const head = '{"constants":{"logEventTypes":{"A":1}},\n"events": [\n';
   const a = event('accounts.google.com', 'document', OWN), b = event('accounts.google.com', 'iframe', PLAIN), c = event('www.gstatic.com', 'script', PLAIN);
   const hosts = ['accounts.google.com'];
   const all = P.readNetLog(head + a + ',\n' + c + ',\n' + b + '],\n"polledData": {}}\n', hosts);
   check(all.length === 2 && all[0].ua === OWN && all[0].dest === 'document' && all[1].ua === PLAIN && /Chromium/.test(all[0].hints), 'a finished log gives the site requests, the last one too', all);
+  check(all[0].path === '/a/b' && all[0].from === 'https://accounts.google.com/v3/signin/identifier', 'which page asked for what is kept, without the queries', all[0]);
   check(P.readNetLog(head + a + ',\n' + b + ']}', hosts).length === 2, 'whichever way it closes');
   check(P.readNetLog(head + a + ',\n' + b.slice(0, 90), hosts).length === 1, 'a log cut short gives what is whole');
   check(P.readNetLog('', hosts).length === 0 && P.readNetLog('{"headers" nonsense', hosts).length === 0, 'an empty or broken one gives nothing');
   const h1 = JSON.stringify({ params: { headers: ['Host: accounts.google.com', 'User-Agent: ' + OWN], line: 'GET / HTTP/1.1\r\n' } });
-  check(P.readNetLog(h1, hosts).length === 1, 'an HTTP/1.1 request is read too');
+  check(P.readNetLog(h1, hosts).length === 1 && P.readNetLog(h1, hosts)[0].path === '/', 'an HTTP/1.1 request is read too');
 }
 
 /* ---- ports and arguments ---- */
@@ -116,9 +117,11 @@ class Page {
     this.url = new URL(P.PLAN[site].url);
     const box = (id, type, i) => ({ tag: 'input', id, type, value: '', y: 100 + i * 60 });
     this.els = site === 'google' ? [box('identifierId', 'email', 0), { tag: 'img', id: 'captchaimg', hidden: true, y: 300 }]
-      : site === 'twitch' ? [box('login-username', 'text', 0), box('password-input', 'password', 1)] : [box('email', 'text', 0), box('password', 'password', 1)];
-    if (site === 'modrinth') { this.els.push({ tag: 'iframe', src: 'https://challenges.cloudflare.com/x', y: 400 }, { tag: 'input', name: 'cf-turnstile-response', value: answer === 'captcha' ? '' : 'token', y: 500, hidden: true }); }
-    this.text = TEXT.form;
+      : site === 'twitch' ? (answer === 'blank' ? [] : [box('login-username', 'text', 0), ...(answer === 'no password box' ? [] : [box('password-input', 'password', 1)])]) : [box('email', 'text', 0), box('password', 'password', 1)];
+    // Cloudflare's box is in a closed shadow root: the page's own queries (els) never find it, only DOM.getDocument does.
+    this.shadow = site === 'modrinth' && answer !== 'unseen' ? { src: 'https://challenges.cloudflare.com/x', hidden: false } : null;
+    if (site === 'modrinth') { this.els.push({ tag: 'input', name: 'cf-turnstile-response', value: answer === 'captcha' || answer === 'unseen' ? '' : 'token', y: 500, hidden: true }); }
+    this.text = answer === 'blank' ? '' : TEXT.form;
     if (answer === 'on arrival') this.text = TEXT.refused;
   }
   submit() {
@@ -132,8 +135,13 @@ class Page {
   context() {
     const el = (e) => Object.assign(e, { getBoundingClientRect: () => (e.hidden ? { x: 0, y: 0, width: 0, height: 0 } : { x: 10, y: e.y, width: 200, height: 40 }), scrollIntoView() {}, closest: () => null });
     const all = (q) => this.els.filter((e) => q.split(',').some((x) => matches(e, x))).map(el);
-    return vm.createContext({ location: { host: this.url.host, pathname: this.url.pathname, search: this.url.search }, URLSearchParams, getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
+    return vm.createContext({ location: { host: this.url.host, pathname: this.url.pathname, search: this.url.search }, URL, URLSearchParams, getComputedStyle: () => ({ visibility: 'visible', display: 'block', opacity: '1' }),
       navigator: { userAgent: this.ua, webdriver: false, userAgentData: { brands: [{ brand: 'Chromium', version: '152' }] } }, document: { body: { innerText: this.text }, querySelectorAll: all, querySelector: (q) => all(q)[0] || null } });
+  }
+  dom(method) {
+    if (method === 'DOM.getBoxModel') return this.shadow.hidden ? null : { model: { width: 300, height: 65 } };
+    const frame = this.shadow && { nodeName: 'IFRAME', backendNodeId: 9, attributes: ['id', 'cf', 'src', this.shadow.src] };
+    return { root: { nodeName: '#document', children: [{ nodeName: 'DIV', attributes: ['class', 'box'], shadowRoots: frame ? [{ nodeName: '#document-fragment', shadowRootType: 'closed', children: [frame] }] : [] }] } };
   }
   input(method, p) {
     if (method === 'Input.dispatchMouseEvent' && p.type === 'mousePressed') this.focus = this.els.find((e) => !e.hidden && p.y >= e.y && p.y <= e.y + 40) || null;
@@ -147,7 +155,7 @@ class Page {
  */
 function pretend(plan, quirks) {
   const q = quirks || {};
-  const saw = { open: 0, most: 0, spawns: [], killed: [], opened: [], typed: [], watchers: 0, stopped: 0 };
+  const saw = { open: 0, most: 0, spawns: [], killed: [], opened: [], typed: [], keys: 0, watchers: 0, stopped: 0 };
   const helpers = new Map();
   let pid = 5000;
   const m = {
@@ -174,13 +182,14 @@ function pretend(plan, quirks) {
         createTab(url) { const site = Object.keys(P.PLAN).find((s) => P.PLAN[s].url === url); saw.opened.push(site + ' ' + side + n); pages.push(new Page(site, plan(site, side, n), ua, saw.typed)); } });
       wss.on('connection', (ws, req) => ws.on('message', (raw) => {
         const c = JSON.parse(String(raw)); const page = req.url === '/c' ? null : pages[Number(req.url.slice(2))];
-        let result = {};
+        let result = {}, error;
         try {
           if (c.method === 'Runtime.evaluate') result = { result: { value: vm.runInContext(c.params.expression, page ? page.context() : chrome) } };
           else if (c.method === 'Page.captureScreenshot') result = { data: Buffer.from('png').toString('base64') };
-          else if (page) page.input(c.method, c.params);
+          else if (page && /^DOM\./.test(c.method)) { result = page.dom(c.method); if (!result) error = { message: 'Could not compute box model.' }; }
+          else if (page) { if (c.method === 'Input.dispatchKeyEvent') saw.keys++; page.input(c.method, c.params); }
         } catch (e) { result = { exceptionDetails: { text: String(e.stack || e) } }; }
-        ws.send(JSON.stringify({ id: c.id, result: JSON.parse(JSON.stringify(result)) }));
+        ws.send(JSON.stringify(error ? { id: c.id, error } : { id: c.id, result: JSON.parse(JSON.stringify(result)) }));
       }));
       server.listen(port, '127.0.0.1');
       return child;
@@ -242,7 +251,16 @@ const leftProfiles = () => fs.readdirSync(os.tmpdir()).filter((f) => /^browser-t
     const r = await go('captcha', (site) => (site === 'google' ? 'captcha' : 'passed'));
     check(r.saw.opened.filter((x) => /^google/.test(x)).length === 1 && /google=NO ANSWER/.test(r.last) && /Stopped trying after a CAPTCHA: google/.test(r.text), 'a CAPTCHA ends that site on both sides', r.saw.opened);
     const t = await go('modcaptcha', (site) => (site === 'modrinth' ? 'captcha' : 'passed'), null, { opts: { sites: ['modrinth'], tries: 1 } });
-    check(t.saw.typed.length === 0 && t.saw.opened.length === 1 && /wants a person, so nothing was sent/.test(t.text), "Modrinth's CAPTCHA is left alone and nothing is sent", t.lines);
+    check(t.saw.typed.length === 0 && t.saw.keys === 0 && t.saw.opened.length === 1 && /its CAPTCHA wants a person, so nothing was typed or sent/.test(t.text), "Modrinth's CAPTCHA, in a closed shadow root, is seen and left alone, and not one key is pressed", t.lines);
+    const u = await go('modunseen', () => 'unseen', null, { opts: { sites: ['modrinth'], tries: 1 } });
+    check(u.saw.keys === 0 && /neither seen nor cleared in 25 s, so nothing was typed or sent/.test(u.text), 'one it never sees is no leave to type either', u.lines);
+  }
+  {
+    const r = await go('nopassword', () => 'no password box', null, { opts: { sites: ['twitch'], tries: 1 } });
+    const line = r.lines.find((l) => /^RESULT twitch/.test(l)) || '';
+    check(/ERROR \(no box to type in \(#password-input\), so the form was not sent\)/.test(line) && /page says: "Sign in/.test(line) && /the page shows: \d+ characters of text, boxes: <text #login-username>, frames: none/.test(line) && fs.existsSync(path.join(r.opts.out, 'twitch-before-1.png')) && r.saw.typed.length === 0, 'a missing box: the page text, the boxes that are there and a screenshot are reported', line);
+    const b = await go('blank', () => 'blank', null, { opts: { sites: ['twitch'], tries: 1 } });
+    check(/page says: nothing, it has no text \| the page shows: a blank page/.test(b.text) && fs.existsSync(path.join(b.opts.out, 'twitch-after-1.png')), 'a blank page is called blank', b.lines);
   }
   {
     const r = await go('deaf', good, { deaf: true, helper: true }, { opts: { sites: ['google'], tries: 1 } });
