@@ -271,8 +271,9 @@ the tool installed, Settings says so and nothing else changes.
 - **It presents itself as Chrome, except to Google's sign-in.** Quartz sends a plain Chrome user agent,
   so sites that turn away unknown browsers, such as X's login, accept it. Its client hints say
   "Chromium", as the page's own script does, and never "Google Chrome" (`clienthints.js`). Google's
-  sign-in hosts get the user agent that names Quartz and Electron, because they refuse a browser that
-  claims to be Chrome and is not.
+  sign-in pages (`accounts.google.com`, `accounts.youtube.com`) get the user agent that names Quartz
+  and Electron, in the request and in the page's script (`signin-ua-preload.js`), because they refuse a
+  browser that claims to be Chrome and is not.
 - **castlabs ECS for Widevine**, because stock Electron ships no CDM and ECS is the supported way
   to get one, with signing (EVS) that replaces a direct licence agreement with Google.
 - **No silent failures.** Anything off, missing or refused says so, with its reason, in the

@@ -522,6 +522,15 @@ contextBridge.exposeInMainWorld('api', {
     write: (snapshot) => ipcRenderer.send('session:write', { snapshot }),
     read: () => ipcRenderer.invoke('session:read')
   },
+  // Why Google's sign-in pages may refuse Quartz, or '' (signin-ua-main.js); onTrouble hears it if it happens later.
+  signInUa: {
+    trouble: () => ipcRenderer.invoke('signin-ua:state'),
+    onTrouble: (callback) => {
+      const handler = (_event, text) => callback(text);
+      ipcRenderer.on('signin-ua:trouble', handler);
+      return () => ipcRenderer.removeListener('signin-ua:trouble', handler);
+    }
+  },
   // The settings backup copy (lsmirror.js). write() sends a snapshot of the chrome's listed
   // localStorage keys; main checks it, skips it when unchanged and writes it atomically.
   // restored() is what this start's check found: null on a normal start, else

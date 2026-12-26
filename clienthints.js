@@ -18,9 +18,11 @@
  *
  * GOOGLE'S SIGN-IN IS THE ONE EXCEPTION. A User-Agent that says plain Chrome is a claim Google's sign-in page checks
  * against the rest of the browser, and an Electron browser fails that check: after the email step it answers
- * "Couldn't sign you in. This browser or app may not be secure." So on Google's sign-in hosts, and nowhere else,
- * requests carry the app's OWN User-Agent, which names both the app and Electron (presentAsSelf()). That claims
- * less, not more, and Chromium's hints go out exactly as written.
+ * "Couldn't sign you in. This browser or app may not be secure." So a page open on Google's sign-in hosts, and
+ * nothing else, sends those hosts the app's OWN User-Agent, which names both the app and Electron (presentAsSelf()).
+ * That claims less, not more, and Chromium's hints go out exactly as written. The page's script reads the same
+ * string (signin-ua-preload.js), but only in a tab's or popup's top frame, so only top-frame requests get it
+ * (isSignInPage()): a Google frame inside another page keeps the Chrome-only string in both places.
  *
  * Pure (no Electron): main.js calls apply() from its one onBeforeSendHeaders hook; tests/clienthints-test.js.
  */
@@ -35,6 +37,20 @@ function isGoogleSignIn(url) {
   const s = String(url || '');
   if (!s.startsWith('https://accounts.')) return false;
   try { return GOOGLE_SIGN_IN_HOSTS.has(new URL(s).hostname); } catch (err) { return false; }
+}
+
+/**
+ * Is this request made by a page open on Google's sign-in, to Google's sign-in? `details` is what Electron's
+ * onBeforeSendHeaders hands over. True for opening the page (or a redirect landing on it) and for what the page's
+ * own top frame then asks those hosts for; false for a frame inside a page, a worker, or a frame already gone.
+ */
+function isSignInPage(details) {
+  if (!details || !isGoogleSignIn(details.url)) return false;
+  if (details.resourceType === 'mainFrame') return true;
+  try {
+    const frame = details.frame;
+    return !!frame && !frame.parent && isGoogleSignIn(frame.url);
+  } catch (err) { return false; }
 }
 
 /** Put the app's own User-Agent on a request that carries one; every other header is left as Chromium wrote it. */
@@ -76,13 +92,13 @@ function rewrite(headers, userAgent) {
 }
 
 /**
- * The one entry point: what this request says about the browser. `ids.own` is the app's unedited User-Agent and
+ * The one entry point: what this request (Electron's `details`) says about the browser. `ids.own` is the app's unedited User-Agent and
  * `ids.chromeOnly` the one every other site gets. With no usable `own` the Chrome-only one is sent everywhere
  * (main.js logs that at startup).
  */
-function apply(url, headers, ids) {
-  if (ids.own && isGoogleSignIn(url)) return presentAsSelf(headers, ids.own);
+function apply(details, headers, ids) {
+  if (ids.own && isSignInPage(details)) return presentAsSelf(headers, ids.own);
   return rewrite(headers, ids.chromeOnly);
 }
 
-module.exports = { apply, rewrite, dropElectronBrands, isGoogleSignIn, presentAsSelf };
+module.exports = { apply, rewrite, dropElectronBrands, isGoogleSignIn, isSignInPage, presentAsSelf, GOOGLE_SIGN_IN_HOSTS };

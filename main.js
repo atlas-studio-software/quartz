@@ -190,9 +190,10 @@ function chromeOnlyUserAgent() {
 }
 
 /*
- * The unedited User-Agent, naming this app and Electron, kept for Google's sign-in hosts alone: Google refuses
+ * The unedited User-Agent, naming this app and Electron, kept for Google's sign-in pages alone: Google refuses
  * a browser that claims to be Chrome and is not ("This browser or app may not be secure"). clienthints.js has
- * the reason; installClientHintFix() sends it. Read before the fallback is replaced on the next statement.
+ * the reason; installClientHintFix() sends it and signin-ua-main.js gives it to the page's script. Read before
+ * the fallback is replaced on the next statement.
  */
 const OWN_USER_AGENT = (() => {
   const stock = String(app.userAgentFallback || '');
@@ -552,6 +553,16 @@ const drm = drmModule.create({
   ...drmModule.testOverrides(process.argv, process.env),   // '' and '' without --test-profile
   // Watch labels "Opens in Edge" by this state: re-label when it changes.
   onChange: () => { try { if (watch && typeof watch.drmChanged === 'function') watch.drmChanged(); } catch { /* Watch not built yet */ } },
+});
+
+/* Google's sign-in pages: their script reads the same User-Agent the request header carries (signin-ua-main.js). */
+const signinUa = require('./signin-ua-main').create({
+  session,
+  ipcMain,
+  isChromeSender: (event) => isChromeSender(event),
+  send: (channel, payload) => send(channel, payload),
+  log: (line) => { if (qlog) qlog.log.line(line); else console.error(line); },
+  ownUserAgent: OWN_USER_AGENT,
 });
 
 /**
@@ -1649,6 +1660,7 @@ app.whenReady().then(async () => {
   // after it is registered, and the chrome's own document is one of them.
   spell.start();
   drm.start(); // the DRM page watcher: a session preload too, so also before the window
+  signinUa.start(); // Google's sign-in pages' User-Agent: the same, a session preload
   // The settings backup copy (lsmirror-main.js): before the window, because the chrome's
   // preload asks for it (sync) at its first line when the store came up wiped.
   try {
@@ -2980,8 +2992,9 @@ const { safeHost } = require('./safehost');
  * "Google Chrome" in it, sent while the page read a different one, was itself
  * the mismatch bot checks look for.
  *
- * Google's sign-in hosts are the exception: they get OWN_USER_AGENT, because
- * they refuse a browser that says Chrome and is not (clienthints.js).
+ * Google's sign-in pages are the exception: they get OWN_USER_AGENT, because
+ * they refuse a browser that says Chrome and is not (clienthints.js), and
+ * their navigator.userAgent says the same (signin-ua-preload.js).
  *
  * Electron allows ONE listener per webRequest event per session, and the
  * Ghostery adapter already owns onBeforeRequest and onHeadersReceived (see the
@@ -3005,8 +3018,8 @@ function installClientHintFix(sess) {
       try {
         // The client hints say what navigator.userAgentData says (clienthints.js): a header changes only
         // where it names Electron. A hand-made Chrome brand list here once disagreed with the page's own.
-        // Google's sign-in hosts get this app's own User-Agent instead.
-        ClientHints.apply(details && details.url, requestHeaders, { own: OWN_USER_AGENT, chromeOnly: app.userAgentFallback });
+        // A page on Google's sign-in hosts gets this app's own User-Agent instead.
+        ClientHints.apply(details, requestHeaders, { own: OWN_USER_AGENT, chromeOnly: app.userAgentFallback });
         const embedRef = WatchPreview ? WatchPreview.embedReferer(details) : '';
         if (embedRef) requestHeaders.Referer = embedRef;
         // Only a results-page picture from imgs.search.brave.com changes; never throws.

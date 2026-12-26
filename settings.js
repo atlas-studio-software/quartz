@@ -9440,6 +9440,7 @@
     document.addEventListener('backdropchange', renderBgState);
     document.addEventListener('backdropchange', renderGlassGuard);
     tellStorageRestore();
+    tellSignInTrouble();
     wireLookSync();
   }
 
@@ -9468,6 +9469,14 @@
     try { r = m && typeof m.restored === 'function' ? m.restored() : null; } catch (e) { r = null; }
     var text = storageRestoreMessage(r);
     if (text) lookToastOnce(text);
+  }
+
+  /** Google's sign-in pages could not be given Quartz's own User-Agent: say so once, with the reason. */
+  function tellSignInTrouble() {
+    var s = window.api && window.api.signInUa;
+    if (!s) return;
+    var tell = function (text) { if (text) lookToastOnce(String(text)); };
+    try { s.onTrouble(tell); s.trouble().then(tell, function () { /* main is closing */ }); } catch (e) { /* an older preload */ }
   }
 
   /**

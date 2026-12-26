@@ -1684,6 +1684,24 @@ The chrome is trusted and every guest is not. These are the places that line is 
 
 ## Engine and page hardening
 
+### What sites are told about the browser
+
+Every site gets a User-Agent that says plain Chrome (main.js `chromeOnlyUserAgent`), in the request
+and in the page's script, with Chromium's own client hints, which say "Chromium" and never "Google
+Chrome" (`clienthints.js`).
+
+Google's sign-in is the exception. A page open on `accounts.google.com` or `accounts.youtube.com`
+(exact names, https) gets the unedited User-Agent, which names Quartz and Electron: in the header of
+opening the page and of what its own top frame then asks those two hosts for (`isSignInPage`), and in
+`navigator.userAgent` and `appVersion` (`signin-ua-preload.js`, a session preload). The client hints
+do not change. Other Electron browsers report that Google refuses the Chrome-only claim with "This
+browser or app may not be secure" and accepts the honest one. Quartz's own before and after is what
+`tools/signin-probe` measures.
+
+The Chrome-only string stays, in header and script alike, for a Google frame inside another page (a
+preload runs in top frames only) and for workers. When the page script can't be set up, the header
+still goes out and the window says once that Google may refuse Quartz, with the reason.
+
 ### Electron and Chromium updates
 
 Quartz runs castlabs' Electron build (Widevine), pinned in `package.json` as
@@ -1917,6 +1935,7 @@ one run before and one after.
 | `ambient.js` | The built-in idle-music engine: a generative Web Audio pad — detuned voices under a slow low-pass filter, a chord crossfading every 16-24s along a modal progression, a sparse arpeggio through a feedback delay, a four-delay-line room instead of a convolver, compressor and master gain — with one timer, twelve mood titles, and a `stop()` that suspends the context. |
 | `music.js` | The idle-music player: `shouldPlay()` and every signal behind it (the setting, a manual pause, window focus, an audible tab, the machine's own media session, the "where" setting, a ready source), the 300ms settle, the 800/400ms fades, the resume hold and the flip counter that sits the player out for 30s, and the two sinks behind one contract — the ambient engine and one `<audio>` element on `file://` with shuffle and skip-missing. Also the parsers for the new tab's `music` and `media` console lines and the now-playing change detector (position out of the hash, art re-sent only when its own hash moves). `debug()` and a `resumeHoldMs` option exist for harnesses. |
 | `drm-sites.js`, `drm-preload.js`, `drm-main.js`, `drm.js`, `drm.css` | Protected video: which pages need DRM and the bar's words (pure, shared), the session-preload page watcher (EME requests + encrypted media), main's half (preload registration, signal forwarding, the Edge launch, `drm.json` rules, Widevine status), and the chrome's info bar with Open in Edge / Always use Edge. |
+| `clienthints.js`, `signin-ua-main.js`, `signin-ua-preload.js` | What requests say about the browser: Chrome-only everywhere, with Chromium's own client hints, and the app's own User-Agent on Google's sign-in pages (pure rules; main's half; the page's half) |
 | `cdp-main.js` | The opt-in DevTools (CDP) port: none on a normal start unless Settings → Claude turns it on (cdp-prefs.json; missing = never set = off), then 127.0.0.1:9219, or a free port (and the pid that held 9219) when it is taken; a command-line port kept unless it is taken (then the next free one of N+1..N+8, with a notice in the window), and test runs get none of their own. Planned after the single-instance lock and before `ready`; writes `<userData>\cdp.json` and confirms against Chromium's `DevToolsActivePort`. `tools/cdp-endpoint.js` prints the live endpoint. `cdp-harness.js`, `cdp-e2e.js`, `debugport-e2e.js` |
 | `closetabs.js` | Closing tabs by address from a command line (`--close-tabs=<prefix>`, any number of `--keep=<prefix>`), handed to the running copy through `second-instance` (pure, shared: main reads the line, the chrome plans and closes). Only http(s) prefixes with a host; plain web pages only, never pinned, never a workspace's last tab; a close on its own opens and raises nothing. The words for the toast and the `quartz.log` line. `closetabs-harness.js`, `closetabs-e2e.js` |
 | `webapps.js` | The web-app catalogue: 30 entries with `web:<slug>` ids, URL, host, the desktop exe they pair with and a `drm` mark, plus `findWebApp`, `webAppForHost` (exact, then longest subdomain match), `webAppForExe`, `isWebAppId`, `isTerminalId`, `terminalProgram` and `DRM_NOTE`. Loads as a module or a script tag (`window.WEBAPPS` / `window.WebApps`), and is a first-paint seed on the new tab as well as the chrome's own table. |
